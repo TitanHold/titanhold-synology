@@ -1,18 +1,45 @@
 # Testing Without Live Synology Hardware
 
-Unlike UniFi Network Application, Synology DSM is not distributed as a lightweight unprivileged OCI container suitable for standard CI runners. Instead, `titanhold-synology` ships a **real-TLS loopback Mock DSM 7.x server** (`src/syno/mock_server.py` / `scripts/syno_mock_server.py`).
+Unlike UniFi Network Application, Synology DSM is not distributed as a lightweight unprivileged OCI container suitable for standard CI runners. Instead, `titanhold-synology` ships a **full stateful real-TLS loopback Mock DSM 7.x simulator** (`src/syno/mock_server.py` / `scripts/syno_mock_server.py`) covering **all 28 curated `SYNO.*` APIs** and **7 simulation scenarios**.
 
-## What It Verifies
+## Built-In Scenarios (`--scenario`)
 
-- Generates an ephemeral self-signed X.509 certificate for `127.0.0.1` using `openssl`.
-- Confirms **strict default TLS rejects** the self-signed cert unless `--ca-bundle` (or explicit `--insecure-local`) is passed.
-- Simulates `SYNO.API.Info`, `SYNO.API.Auth` (valid creds, invalid creds `400`, OTP required `403`/`404`, `_sid` + `SynoToken` check `119`/`105`), storage/SMART, packages, shares, Hyper Backup, snapshots, and containers.
-- Verifies `(api, method)` read-only blocking and dual-lock write gating end-to-end.
+| Scenario | Simulated Behavior |
+| --- | --- |
+| `healthy` *(default)* | Normal DS923+ DSM 7.2.2, all storage/SMART/backup/snapshot/security checks `PASS` |
+| `degraded` | Degraded SHR pool, SMART warning disk (`sata2`), elevated chassis temperature (`68°C`) |
+| `backup-failed` | Failed Hyper Backup task & unlocked (non-immutable) snapshots |
+| `security-gaps` | Auto Block, DSM Firewall, and DoS protection disabled |
+| `otp-required` | Enforces 2FA (`403` missing OTP, `404` wrong OTP, accepts `123456`) |
+| `least-privilege` | Returns DSM error `105` on Security/Storage/User/TaskScheduler APIs (verifies `UNKNOWN` preservation) |
+| `rate-limited` | Returns HTTP `429` once per API call with `Retry-After: 0` (verifies retry recovery) |
 
-## Manual Interactive Run
+## Quick Self-Test (Offline, CI-Enforced)
 
 ```sh
-uv run --offline python scripts/syno_mock_server.py --port 5443
+uv run --offline python scripts/syno_mock_server.py --self-test
 ```
 
-Prints `{ "url": "https://127.0.0.1:5443", "ca_bundle": "<temp-pem-path>" }`. Automated E2E tests live in `tests/test_mock_lab_e2e.py`.
+## Interactive Live Dummy API
+
+Start a persistent loopback HTTPS dummy NAS and export its ephemeral TLS certificate:
+
+```sh
+uv run --offline python scripts/syno_mock_server.py --port 5443 --scenario degraded --cert-out exports/mock-dsm.pem
+```
+
+Then in a second terminal, drive any CLI script, `curl.sh`, or the MCP server against it:
+
+```sh
+export SYNO_URL=https://127.0.0.1:5443
+export SYNO_USERNAME=mock-admin
+export SYNO_PASSWORD=mock-pass-1234
+export SYNO_CA_BUNDLE=exports/mock-dsm.pem
+
+uv run --offline python scripts/syno_health_check.py --online
+uv run --offline python scripts/syno_inventory.py --format table
+uv run --offline python scripts/syno_audit.py --html-out exports/mock-audit.html
+sh scripts/snippets/curl.sh
+```
+
+Automated end-to-end tests live in `tests/test_mock_lab_e2e.py` and `tests/test_mock_simulation.py`.
