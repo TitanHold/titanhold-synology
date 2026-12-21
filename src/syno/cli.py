@@ -13,7 +13,14 @@ from .catalog import search_apis
 from .client import SynologyClient, SynologyError, redact_data
 from .config import load_config
 from .mcp_server import serve_stdio
-from .mock_server import MockSynologyServer
+from .mock_server import (
+    DEFAULT_MOCK_PASS,
+    DEFAULT_MOCK_USER,
+    SCENARIOS,
+    MockSynologyServer,
+    MockSynologyState,
+    run_self_test,
+)
 
 
 def _add_common_conn_args(parser: argparse.ArgumentParser, *, auto_env_default: bool = True) -> None:
@@ -193,12 +200,31 @@ def cmd_mcp(argv: list[str] | None = None) -> int:
 
 
 def cmd_mock_server(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run a loopback real-TLS Mock Synology DSM server.")
+    parser = argparse.ArgumentParser(description="Run a loopback real-TLS Mock Synology DSM 7.x simulator.")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5443)
+    parser.add_argument("--scenario", choices=list(SCENARIOS), default="healthy", help="Simulation scenario preset.")
+    parser.add_argument("--username", default=DEFAULT_MOCK_USER)
+    parser.add_argument("--password", default=DEFAULT_MOCK_PASS)
+    parser.add_argument("--cert-out", default=None, help="Optional path to copy the ephemeral self-signed PEM cert.")
+    parser.add_argument("--self-test", action="store_true", help="Run all scenarios & 28 APIs offline and exit.")
     args = parser.parse_args(argv)
-    with MockSynologyServer(host=args.host, port=args.port) as srv:
-        print(json.dumps({"url": srv.url, "ca_bundle": str(srv.cert_path)}, ensure_ascii=True), flush=True)
+    if args.self_test:
+        res = run_self_test()
+        _emit_json(res)
+        return 0
+    state = MockSynologyState(username=args.username, password=args.password, scenario=args.scenario)
+    with MockSynologyServer(host=args.host, port=args.port, state=state, cert_out=args.cert_out) as srv:
+        info: dict[str, Any] = {
+            "url": srv.url,
+            "ca_bundle": str(srv.cert_path),
+            "scenario": args.scenario,
+            "username": args.username,
+            "password": args.password,
+        }
+        if state.otp_required:
+            info["otp_code"] = state.valid_otp
+        print(json.dumps(info, ensure_ascii=True), flush=True)
         try:
             import time
 

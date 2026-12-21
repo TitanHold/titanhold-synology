@@ -55,7 +55,9 @@ class TestMockLabE2E(unittest.TestCase):
             by_id = {c["id"]: c["status"] for c in report["checks"]}
             self.assertEqual(by_id["sec-autoblock"], "UNKNOWN")
             self.assertEqual(by_id["sec-firewall"], "UNKNOWN")
-            self.assertEqual(report["summary"]["UNKNOWN"], 2)
+            self.assertEqual(by_id["storage-pools"], "UNKNOWN")
+            self.assertEqual(by_id["storage-smart"], "UNKNOWN")
+            self.assertEqual(report["summary"]["UNKNOWN"], 4)
 
     def test_otp_required_and_dual_lock_writes(self) -> None:
         state = MockSynologyState(otp_required=True)

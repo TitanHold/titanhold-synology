@@ -35,6 +35,9 @@ jobs:
       - name: Run offline repository validator
         run: uv run --offline python tools/validate_repo.py
 
+      - name: Run mock DSM 7.x simulator self-test
+        run: uv run --offline python scripts/syno_mock_server.py --self-test
+
       - name: Run unit & real-TLS loopback E2E tests
         run: uv run --offline python -m unittest discover -s tests -v
 
