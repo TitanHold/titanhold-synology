@@ -1,0 +1,26 @@
+{
+  "id": "hardened-compose-template",
+  "kind": "container_stack",
+  "name": "Hardened Container Manager Compose Template",
+  "description": "Baseline security defaults for Container Manager Compose projects on DSM 7.2+.",
+  "version": "1.0.0",
+  "status": "reference",
+  "dsm_versions": ["7.2", "7.3"],
+  "tags": ["containers", "docker", "security"],
+  "spec": {
+    "bind_address_default": "127.0.0.1",
+    "image_pinning": "digest_sha256_recommended",
+    "security_opt": ["no-new-privileges:true"],
+    "read_only_root_fs": true,
+    "restart_policy": "unless-stopped",
+    "avoid_docker_sock_mount": true,
+    "env_secrets": "store in non-committed .env with chmod 600"
+  },
+  "ui_setup_steps": [
+    "Create project directory under /volume1/docker/<project-name> with restricted ACLs.",
+    "Pin container image tags or sha256 digests and bind internal ports to 127.0.0.1.",
+    "Expose web services through DSM Reverse Proxy with TLS and least-privilege firewall rules.",
+    "Back up project configs and persistent volumes via Hyper Backup and Btrfs snapshots."
+  ],
+  "last_reviewed": "2026-12-21"
+}

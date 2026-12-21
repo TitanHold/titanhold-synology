@@ -1,0 +1,22 @@
+{
+  "id": "check-dsm-exposure",
+  "name": "Check DSM Listening Exposure",
+  "description": "Lists listening TCP sockets and inspects key sshd_config directives on DSM 7.x without modifying state.",
+  "version": "1.0.0",
+  "platform": "dsm",
+  "language": "sh",
+  "category": "security",
+  "script_path": "scripts/dsm/security/check_dsm_exposure.sh",
+  "run_as": "root",
+  "dsm_versions": ["7.1", "7.2", "7.3"],
+  "timeout_seconds": 30,
+  "mutates_system": false,
+  "output_format": "text",
+  "variables": [],
+  "exit_codes": {
+    "0": "Exposure report printed",
+    "1": "Unexpected shell failure"
+  },
+  "tags": ["security", "ssh", "ports", "dsm"],
+  "last_reviewed": "2026-12-21"
+}

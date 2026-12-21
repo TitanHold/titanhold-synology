@@ -1,0 +1,21 @@
+{
+  "id": "btrfs-scrub-check",
+  "kind": "task_scheduler",
+  "name": "Monthly Btrfs Scrub Verification",
+  "description": "Reference policy for scheduling Btrfs data scrubbing and checking pool health monthly.",
+  "version": "1.0.0",
+  "status": "reference",
+  "dsm_versions": ["7.2", "7.3"],
+  "tags": ["btrfs", "storage", "integrity"],
+  "spec": {
+    "schedule": "monthly (1st Sunday 02:00)",
+    "storage_manager_action": "data_scrubbing",
+    "verify_with_script": "scripts/dsm/diagnostics/get_storage_smart_summary.sh"
+  },
+  "ui_setup_steps": [
+    "Open Storage Manager > Storage Pool > Settings > Data Scrubbing Schedule.",
+    "Enable monthly data scrubbing outside active backup windows.",
+    "Confirm RAID status reports normal after the first scheduled run."
+  ],
+  "last_reviewed": "2026-12-21"
+}

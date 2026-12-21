@@ -1,0 +1,31 @@
+{
+  "id": "dsm-script-template",
+  "name": "DSM Script Template",
+  "description": "Starter BusyBox ash POSIX sh template for Synology DSM Task Scheduler and SSH scripts.",
+  "version": "1.0.0",
+  "platform": "dsm",
+  "language": "sh",
+  "category": "template",
+  "script_path": "scripts/_templates/template.sh",
+  "run_as": "either",
+  "dsm_versions": ["7.1", "7.2", "7.3"],
+  "timeout_seconds": 60,
+  "mutates_system": false,
+  "output_format": "text",
+  "variables": [
+    {
+      "name": "DRY_RUN",
+      "type": "boolean",
+      "required": false,
+      "default": "0",
+      "description": "Set to 1 to preview actions without mutating system state."
+    }
+  ],
+  "exit_codes": {
+    "0": "Success",
+    "1": "General runtime failure",
+    "2": "Invalid input variable"
+  },
+  "tags": ["template", "dsm", "ash"],
+  "last_reviewed": "2026-12-21"
+}

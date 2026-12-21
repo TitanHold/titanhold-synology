@@ -1,0 +1,31 @@
+{
+  "id": "check-hyperbackup-status",
+  "name": "Check Hyper Backup Status",
+  "description": "Checks Hyper Backup package status and tails recent backup log entries on DSM 7.x.",
+  "version": "1.0.0",
+  "platform": "dsm",
+  "language": "sh",
+  "category": "backup",
+  "script_path": "scripts/dsm/backup/check_hyperbackup_status.sh",
+  "run_as": "root",
+  "dsm_versions": ["7.1", "7.2", "7.3"],
+  "timeout_seconds": 30,
+  "mutates_system": false,
+  "output_format": "text",
+  "variables": [
+    {
+      "name": "MAX_LINES",
+      "type": "integer",
+      "required": false,
+      "default": 40,
+      "description": "Number of trailing log lines to display per readable log file."
+    }
+  ],
+  "exit_codes": {
+    "0": "Status checked",
+    "1": "Unexpected shell failure",
+    "2": "Invalid MAX_LINES value"
+  },
+  "tags": ["backup", "hyper-backup", "dsm"],
+  "last_reviewed": "2026-12-21"
+}

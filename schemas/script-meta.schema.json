@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.titanhold-synology/schemas/script-meta.schema.json",
+  "title": "Synology DSM Script Metadata",
+  "description": "Companion metadata describing a DSM Task Scheduler or SSH script.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "description",
+    "version",
+    "platform",
+    "language",
+    "category",
+    "script_path",
+    "run_as",
+    "dsm_versions",
+    "timeout_seconds",
+    "mutates_system",
+    "variables",
+    "exit_codes",
+    "tags"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 100
+    },
+    "description": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 500
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "platform": {
+      "type": "string",
+      "enum": ["dsm", "windows", "cross-platform"]
+    },
+    "language": {
+      "type": "string",
+      "enum": ["sh", "powershell", "python"]
+    },
+    "category": {
+      "type": "string",
+      "enum": ["diagnostics", "backup", "security", "containers", "maintenance", "template"]
+    },
+    "script_path": {
+      "type": "string",
+      "minLength": 5
+    },
+    "run_as": {
+      "type": "string",
+      "enum": ["root", "admin", "read_only_user", "either"]
+    },
+    "dsm_versions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["7.1", "7.2", "7.3"]
+      },
+      "minItems": 1
+    },
+    "timeout_seconds": {
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 3600
+    },
+    "mutates_system": {
+      "type": "boolean"
+    },
+    "output_format": {
+      "type": "string",
+      "enum": ["text", "json", "mixed"]
+    },
+    "variables": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "type", "required", "description"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Z_][A-Z0-9_]*$"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["string", "integer", "boolean", "secret"]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "default": {
+            "type": ["string", "integer", "boolean", "null"]
+          },
+          "description": {
+            "type": "string",
+            "minLength": 3
+          }
+        }
+      }
+    },
+    "exit_codes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 3
+      },
+      "required": ["0", "1"]
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+      },
+      "minItems": 1
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^https://"
+      }
+    },
+    "last_reviewed": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    }
+  }
+}
