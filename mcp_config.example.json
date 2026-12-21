@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "titanhold-synology": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--offline",
+        "--directory",
+        "/absolute/path/to/titanhold-synology",
+        "python",
+        "scripts/syno_mcp_server.py"
+      ],
+      "env": {
+        "PYTHONUTF8": "1",
+        "SYNO_MCP_ALLOW_WRITES": "0"
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "id": "get-storage-smart-summary",
+  "name": "Get Storage & SMART Summary",
+  "description": "Reads /proc/mdstat RAID status and runs read-only smartctl health checks across SATA/NVMe drives.",
+  "version": "1.0.0",
+  "platform": "dsm",
+  "language": "sh",
+  "category": "diagnostics",
+  "script_path": "scripts/dsm/diagnostics/get_storage_smart_summary.sh",
+  "run_as": "root",
+  "dsm_versions": ["7.1", "7.2", "7.3"],
+  "timeout_seconds": 60,
+  "mutates_system": false,
+  "output_format": "text",
+  "variables": [],
+  "exit_codes": {
+    "0": "Report printed (unavailable sensors reported as UNKNOWN)",
+    "1": "Unexpected shell failure"
+  },
+  "tags": ["storage", "raid", "smart", "diagnostics"],
+  "last_reviewed": "2026-12-21"
+}

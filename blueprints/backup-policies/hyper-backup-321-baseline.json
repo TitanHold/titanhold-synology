@@ -1,0 +1,24 @@
+{
+  "id": "hyper-backup-321-baseline",
+  "kind": "backup_policy",
+  "name": "Hyper Backup 3-2-1 Baseline",
+  "description": "Baseline multi-version encrypted off-site Hyper Backup schedule with integrity checks.",
+  "version": "1.0.0",
+  "status": "reference",
+  "dsm_versions": ["7.1", "7.2", "7.3"],
+  "tags": ["backup", "hyper-backup", "3-2-1", "encryption"],
+  "spec": {
+    "client_side_encryption": true,
+    "rotation": "smart_recycle (max 64 versions)",
+    "schedule": "daily 01:00",
+    "integrity_check": "weekly (Sunday 05:00)",
+    "test_restore_cadence": "quarterly"
+  },
+  "ui_setup_steps": [
+    "Open Hyper Backup and create an off-site task (S3-compatible, C2, or remote Synology Vault).",
+    "Enable client-side encryption and store the recovery key offline in a password manager.",
+    "Enable Smart Recycle rotation and schedule a weekly integrity check.",
+    "Document a quarterly test restore of at least one representative file/folder."
+  ],
+  "last_reviewed": "2026-12-21"
+}

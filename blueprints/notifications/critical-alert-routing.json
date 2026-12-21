@@ -1,0 +1,27 @@
+{
+  "id": "critical-alert-routing",
+  "kind": "notification_policy",
+  "name": "Critical DSM Alert Routing",
+  "description": "Baseline notification rules for storage degradation, SMART warnings, failed backups, and security events.",
+  "version": "1.0.0",
+  "status": "reference",
+  "dsm_versions": ["7.1", "7.2", "7.3"],
+  "tags": ["notifications", "alerts", "security"],
+  "spec": {
+    "categories": [
+      "storage_degraded",
+      "smart_warning",
+      "backup_failed",
+      "auto_block_triggered",
+      "ups_on_battery",
+      "certificate_expiring"
+    ],
+    "channels": ["email", "webhook_optional"]
+  },
+  "ui_setup_steps": [
+    "Open Control Panel > Notification > Email (or Webhook) and configure sender credentials.",
+    "Under Rules, enable Warning and Critical alerts for Storage, Backup, Security, and Power.",
+    "Send a test notification and confirm delivery."
+  ],
+  "last_reviewed": "2026-12-21"
+}

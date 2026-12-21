@@ -1,0 +1,27 @@
+{
+  "id": "weekly-health-report",
+  "kind": "task_scheduler",
+  "name": "Weekly DSM Health & SMART Report",
+  "description": "Scheduled read-only Task Scheduler job capturing DSM vitals, RAID state, and SMART summary.",
+  "version": "1.0.0",
+  "status": "reference",
+  "dsm_versions": ["7.1", "7.2", "7.3"],
+  "tags": ["task-scheduler", "diagnostics", "smart"],
+  "spec": {
+    "user": "root",
+    "schedule": "weekly (Sunday 03:30)",
+    "scripts": [
+      "scripts/dsm/diagnostics/get_system_vitals.sh",
+      "scripts/dsm/diagnostics/get_storage_smart_summary.sh"
+    ],
+    "save_output": true,
+    "send_email_on_abnormal_termination": true
+  },
+  "ui_setup_steps": [
+    "Open Control Panel > Task Scheduler > Create > Scheduled Task > User-defined script.",
+    "Set User to root and configure schedule for Sunday 03:30.",
+    "Paste the validated script contents and enable 'Send run details only when the script terminates abnormally'.",
+    "Run manually once and confirm exit code 0 and expected output."
+  ],
+  "last_reviewed": "2026-12-21"
+}

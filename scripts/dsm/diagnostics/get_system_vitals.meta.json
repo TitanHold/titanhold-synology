@@ -1,0 +1,22 @@
+{
+  "id": "get-system-vitals",
+  "name": "Get DSM System Vitals",
+  "description": "Collects read-only DSM version, hostname, uptime, memory, and volume space utilization.",
+  "version": "1.0.0",
+  "platform": "dsm",
+  "language": "sh",
+  "category": "diagnostics",
+  "script_path": "scripts/dsm/diagnostics/get_system_vitals.sh",
+  "run_as": "either",
+  "dsm_versions": ["7.1", "7.2", "7.3"],
+  "timeout_seconds": 30,
+  "mutates_system": false,
+  "output_format": "text",
+  "variables": [],
+  "exit_codes": {
+    "0": "Vitals collected",
+    "1": "Unexpected shell failure"
+  },
+  "tags": ["diagnostics", "vitals", "dsm"],
+  "last_reviewed": "2026-12-21"
+}

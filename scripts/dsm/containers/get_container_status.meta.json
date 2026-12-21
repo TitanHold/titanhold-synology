@@ -1,0 +1,22 @@
+{
+  "id": "get-container-status",
+  "name": "Get Container Manager Status",
+  "description": "Lists running and stopped Container Manager (Docker) containers with image and status summary.",
+  "version": "1.0.0",
+  "platform": "dsm",
+  "language": "sh",
+  "category": "containers",
+  "script_path": "scripts/dsm/containers/get_container_status.sh",
+  "run_as": "root",
+  "dsm_versions": ["7.2", "7.3"],
+  "timeout_seconds": 30,
+  "mutates_system": false,
+  "output_format": "text",
+  "variables": [],
+  "exit_codes": {
+    "0": "Container status listed (or UNKNOWN printed if unavailable)",
+    "1": "Unexpected shell failure"
+  },
+  "tags": ["containers", "docker", "diagnostics"],
+  "last_reviewed": "2026-12-21"
+}

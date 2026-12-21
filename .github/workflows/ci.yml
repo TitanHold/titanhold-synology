@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test-unix:
+    name: Ubuntu (uv, Tests, Validator, ShellCheck & BOM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository (SHA-256 compatible)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Byte-compile Python sources
+        run: uv run --offline python -m compileall -q src scripts tests tools
+
+      - name: Verify generated catalog is up to date
+        run: uv run --offline python tools/build_catalog.py --check
+
+      - name: Run offline repository validator
+        run: uv run --offline python tools/validate_repo.py
+
+      - name: Run unit & real-TLS loopback E2E tests
+        run: uv run --offline python -m unittest discover -s tests -v
+
+      - name: Check POSIX sh syntax and ShellCheck (BusyBox ash target)
+        run: |
+          mapfile -t sh_files < <(find scripts -name '*.sh' | sort)
+          for f in "${sh_files[@]}"; do
+            sh -n "$f"
+          done
+          shellcheck -s sh "${sh_files[@]}"
+
+  test-windows-ps51:
+    name: Windows PowerShell 5.1 (Tests, cp1252 MCP & PSScriptAnalyzer)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository (SHA-256 compatible)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Byte-compile Python sources
+        run: uv run --offline python -m compileall -q src scripts tests tools
+
+      - name: Run unit tests (offline)
+        run: uv run --offline python -m unittest discover -s tests -v
+
+      - name: Verify MCP stdio server under cp1252 (PYTHONUTF8 cleared)
+        shell: powershell
+        run: |
+          Remove-Item Env:PYTHONUTF8 -ErrorAction SilentlyContinue
+          $env:PYTHONIOENCODING = 'cp1252'
+          $req = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"syno_search","arguments":{"query":"storage smart","limit":2}}}'
+          $out = $req | uv run --offline python scripts/syno_mcp_server.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not $out -or $out -notmatch '"isError":\s*false') {
+            Write-Output "Unexpected MCP cp1252 output: $out"
+            exit 1
+          }
+          Write-Output 'CP1252_MCP_OK'
+
+      - name: Parse-check and analyze PowerShell 5.1 snippet
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer | Where-Object { $_.Version -eq [version]'1.25.0' })) {
+            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force
+            Install-Module -Name PSScriptAnalyzer -RequiredVersion '1.25.0' -Scope CurrentUser -Force
+          }
+          $errors = $null
+          $tokens = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\scripts\snippets\powershell.ps1", [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Output $_.Message }
+            exit 1
+          }
+          $findings = Invoke-ScriptAnalyzer -Path "$PWD\scripts\snippets\powershell.ps1" -Settings "$PWD\PSScriptAnalyzerSettings.psd1" -Severity Error,Warning
+          if ($findings) {
+            $findings | Format-Table -AutoSize
+            exit 1
+          }
+          Write-Output 'PS1_ANALYZER_OK'

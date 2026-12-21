@@ -1,0 +1,27 @@
+{
+  "id": "immutable-snapshot-schedule",
+  "kind": "snapshot_policy",
+  "name": "Immutable Btrfs Snapshot Schedule",
+  "description": "Ransomware-resilient local snapshot schedule using DSM 7.2+ WriteOnce immutability locks.",
+  "version": "1.0.0",
+  "status": "reference",
+  "dsm_versions": ["7.2", "7.3"],
+  "tags": ["snapshots", "immutable", "ransomware", "btrfs"],
+  "spec": {
+    "frequency": "hourly (business hours) or daily",
+    "immutable_days": 7,
+    "retention": {
+      "hourly": 24,
+      "daily": 14,
+      "weekly": 8,
+      "monthly": 6
+    }
+  },
+  "ui_setup_steps": [
+    "Ensure the target shared folder resides on a Btrfs volume.",
+    "Open Snapshot Replication > Snapshots > select share > Settings.",
+    "Enable scheduled snapshots, retention policy, and 'Enable immutable snapshots' (7+ days protection).",
+    "Verify snapshots appear locked in Snapshot Replication."
+  ],
+  "last_reviewed": "2026-12-21"
+}
