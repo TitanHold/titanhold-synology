@@ -50,6 +50,12 @@ class TestConfigAndSecurity(unittest.TestCase):
             self.assertFalse(cfg.allow_writes)
             self.assertFalse(cfg.allow_insecure_local)
 
+    def test_mcp_allow_writes_env_var_name(self) -> None:
+        cfg_documented = load_config(env={"SYNO_MCP_ALLOW_WRITES": "1"}, auto_load_cwd_env=False)
+        self.assertTrue(cfg_documented.allow_writes)
+        cfg_legacy = load_config(env={"SYNO_ALLOW_WRITES": "1"}, auto_load_cwd_env=False)
+        self.assertFalse(cfg_legacy.allow_writes)
+
     def test_validate_base_url_rejects_unsafe_forms(self) -> None:
         self.assertEqual(validate_base_url("https://nas.local:5001/"), "https://nas.local:5001")
         for bad in ("ftp://nas.local", "https://user:pass@nas.local:5001", "https://nas.local?a=1", "not-a-url"):
