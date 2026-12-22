@@ -164,7 +164,7 @@ def load_config(
     allow_writes = (
         allow_writes_override
         if allow_writes_override is not None
-        else _parse_bool(source_env.get("SYNO_ALLOW_WRITES"), False)
+        else _parse_bool(source_env.get("SYNO_MCP_ALLOW_WRITES"), False)
     )
     timeout = timeout_override if timeout_override is not None else _parse_timeout(_get("SYNO_TIMEOUT"))
     session = _get("SYNO_SESSION").strip() or "titanhold_synology"
