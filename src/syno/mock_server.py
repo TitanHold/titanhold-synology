@@ -91,6 +91,10 @@ def _parse_json_param(raw: str | None, default: Any = None) -> Any:
         return raw
 
 
+_MAX_CONTENT_LENGTH = 1024 * 1024
+_MAX_REQUEST_LOG = 1000
+
+
 class MockSynologyState:
     """In-memory stateful fake DSM 7.2 instance covering all 28 curated SYNO.* APIs."""
 
@@ -233,6 +237,8 @@ class MockSynologyState:
             for k, v in params.items()
             if k not in ("api", "method", "version")
         }
+        if len(self.write_events) >= _MAX_REQUEST_LOG:
+            del self.write_events[0]
         self.write_events.append({"api": api, "method": method, "params": safe_params})
 
     def maybe_rate_limit(self, api: str, method: str) -> bool:
@@ -247,6 +253,8 @@ class MockSynologyState:
 
     def handle_api(self, api: str, method: str, params: dict[str, str], headers: dict[str, str]) -> dict[str, Any]:
         with self._lock:
+            if len(self.request_log) >= _MAX_REQUEST_LOG:
+                del self.request_log[0]
             self.request_log.append({"api": api, "method": method, "version": params.get("version", "")})
             return self._dispatch_locked(api, method, params, headers)
 
@@ -610,9 +618,28 @@ class MockSynologyState:
 
 
 class _QuietTLSServer(ThreadingHTTPServer):
-    """ThreadingHTTPServer that suppresses expected TLS EOF / BrokenPipe noise in tests."""
+    """ThreadingHTTPServer that wraps accepted sockets per thread and suppresses TLS EOF noise."""
 
     allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, server_address: tuple[str, int], handler_cls: type[BaseHTTPRequestHandler], ssl_context: ssl.SSLContext) -> None:
+        self.ssl_context = ssl_context
+        super().__init__(server_address, handler_cls)
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        tls_conn: ssl.SSLSocket | None = None
+        try:
+            request.settimeout(5.0)
+            tls_conn = self.ssl_context.wrap_socket(request, server_side=True)
+            self.finish_request(tls_conn, client_address)
+        except Exception:
+            self.handle_error(tls_conn or request, client_address)
+        finally:
+            if tls_conn is not None:
+                self.shutdown_request(tls_conn)
+            else:
+                self.shutdown_request(request)
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         return
@@ -644,7 +671,8 @@ class MockSynologyServer:
         if not self._server:
             raise RuntimeError("MockSynologyServer is not started")
         bound_port = self._server.server_address[1]
-        return f"https://{self.host}:{bound_port}"
+        display_host = f"[{self.host}]" if ":" in self.host and not self.host.startswith("[") else self.host
+        return f"https://{display_host}:{bound_port}"
 
     def start(self) -> "MockSynologyServer":
         self._tmpdir = tempfile.TemporaryDirectory(prefix="syno-mock-")
@@ -693,18 +721,25 @@ class MockSynologyServer:
                 self._dispatch(qs)
 
             def do_POST(self) -> None:  # noqa: N802
-                length = int(self.headers.get("Content-Length", "0") or "0")
-                raw = self.rfile.read(min(length, 1024 * 1024)).decode("utf-8", errors="replace")
+                raw_len = self.headers.get("Content-Length", "0") or "0"
+                try:
+                    length = int(raw_len)
+                except ValueError:
+                    self._send_json(400, {"success": False, "error": {"code": 101}})
+                    return
+                if length < 0 or length > _MAX_CONTENT_LENGTH:
+                    self._send_json(413, {"success": False, "error": {"code": 101}})
+                    return
+                raw = self.rfile.read(length).decode("utf-8", errors="replace")
                 form = {k: v[0] for k, v in parse_qs(raw).items()}
                 parsed = urlparse(self.path)
                 qs = {k: v[0] for k, v in parse_qs(parsed.query).items()}
                 merged = {**qs, **form}
                 self._dispatch(merged)
 
-        server = _QuietTLSServer((self.host, self.port), _Handler)
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
-        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+        server = _QuietTLSServer((self.host, self.port), _Handler, ctx)
         self._server = server
         self._thread = threading.Thread(target=server.serve_forever, daemon=True)
         self._thread.start()
@@ -755,7 +790,8 @@ def run_self_test() -> dict[str, Any]:
                 if scenario == "healthy":
                     info = client.call("SYNO.API.Info", "query", params={"query": "all"})
                     for entry in list_apis():
-                        assert entry.api in info, f"Missing API from mock SYNO.API.Info: {entry.api}"
+                        if entry.api not in info:
+                            raise AssertionError(f"Missing API from mock SYNO.API.Info: {entry.api}")
                         if entry.api != "SYNO.API.Auth" and entry.read_methods:
                             client.call(entry.api, entry.read_methods[0], version=entry.max_version)
                             checked_apis += 1
@@ -766,7 +802,8 @@ def run_self_test() -> dict[str, Any]:
                             unpinned.call("SYNO.API.Info", "query", params={"query": "all"})
                     except SynologyApiError:
                         rejected = True
-                    assert rejected, "Expected default strict TLS to reject self-signed mock cert"
+                    if not rejected:
+                        raise AssertionError("Expected default strict TLS to reject self-signed mock cert")
 
                 report = run_audit(client)
                 scenario_summaries[scenario] = report["summary"]

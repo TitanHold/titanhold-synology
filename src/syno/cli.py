@@ -10,8 +10,8 @@ from typing import Any
 
 from .audit import render_audit_html, render_audit_table, run_audit
 from .catalog import search_apis
-from .client import SynologyClient, SynologyError, redact_data
-from .config import load_config
+from .client import SynologyClient, SynologyError, redact_data, redact_text
+from .config import is_loopback_host, load_config
 from .mcp_server import serve_stdio
 from .mock_server import (
     DEFAULT_MOCK_PASS,
@@ -44,8 +44,8 @@ def _config_from_args(args: argparse.Namespace, *, allow_writes: bool = False):
     )
 
 
-def _emit_json(data: Any) -> None:
-    print(json.dumps(redact_data(data), ensure_ascii=True, indent=2))
+def _emit_json(data: Any, *, extra_secrets: tuple[str, ...] = ()) -> None:
+    print(json.dumps(redact_data(data, extra_secrets), ensure_ascii=True, indent=2))
 
 
 def cmd_health_check(argv: list[str] | None = None) -> int:
@@ -53,19 +53,28 @@ def cmd_health_check(argv: list[str] | None = None) -> int:
     _add_common_conn_args(parser)
     parser.add_argument("--online", action="store_true", help="Probe SYNO.API.Info (and SYNO.DSM.Info if creds set).")
     args = parser.parse_args(argv)
-    cfg = _config_from_args(args)
+    try:
+        cfg = _config_from_args(args)
+    except ValueError as exc:
+        _emit_json({"mode": "offline", "status": "error", "error": str(exc)})
+        return 1
     summary = cfg.public_summary()
     if not args.online:
         _emit_json({"mode": "offline", "config": summary})
         return 0
+    secrets = (cfg.password, cfg.otp_code, cfg.device_id)
     try:
         with SynologyClient(cfg) as client:
+            secrets = client._known_secrets()
             info = client.call("SYNO.API.Info", "query", version=1, params={"query": "SYNO.API.Auth,SYNO.DSM.Info"})
             dsm = client.call("SYNO.DSM.Info", "getinfo", version=2) if client.authenticated else None
-        _emit_json({"mode": "online", "status": "ok", "config": summary, "api_info": info, "dsm_info": dsm})
+        _emit_json(
+            {"mode": "online", "status": "ok", "config": summary, "api_info": info, "dsm_info": dsm},
+            extra_secrets=secrets,
+        )
         return 0
     except (SynologyError, ValueError) as exc:
-        _emit_json({"mode": "online", "status": "error", "error": str(exc)})
+        _emit_json({"mode": "online", "status": "error", "error": redact_text(str(exc), secrets)}, extra_secrets=secrets)
         return 1
 
 
@@ -96,28 +105,47 @@ def cmd_request(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", type=int, default=None)
     parser.add_argument("--cgi-path", default=None)
     parser.add_argument("--params", default="{}", help="JSON object of additional query/form parameters.")
-    parser.add_argument("--http-method", choices=["GET", "POST"], default="GET")
+    parser.add_argument(
+        "--http-method",
+        choices=["GET", "POST"],
+        default=None,
+        help="HTTP verb (defaults to POST for authenticated calls and GET for SYNO.API.Info).",
+    )
     parser.add_argument("--allow-writes", action="store_true", help="Explicitly permit mutating or unallowlisted (api, method) calls.")
     args = parser.parse_args(argv)
+    secrets: tuple[str, ...] = ()
     try:
         params = json.loads(args.params)
         if not isinstance(params, dict):
             raise ValueError("--params must be a JSON object")
         cfg = _config_from_args(args, allow_writes=args.allow_writes)
-        with SynologyClient(cfg) as client:
-            data = client.call(
+        secrets = (cfg.password, cfg.otp_code, cfg.device_id)
+        client = SynologyClient(cfg)
+        try:
+            safe_api, safe_method, safe_cgi = client.assert_call_allowed(
                 args.api,
                 args.method,
-                version=args.version,
                 cgi_path=args.cgi_path,
+                confirm_write=args.allow_writes,
+            )
+            if safe_api != "SYNO.API.Info" and cfg.has_credentials():
+                client.login()
+            secrets = client._known_secrets()
+            data = client.call(
+                safe_api,
+                safe_method,
+                version=args.version,
+                cgi_path=safe_cgi,
                 params=params,
                 http_method=args.http_method,
                 confirm_write=args.allow_writes,
             )
-        _emit_json({"api": args.api, "method": args.method, "data": data})
+        finally:
+            client.logout()
+        _emit_json({"api": safe_api, "method": safe_method, "data": data}, extra_secrets=secrets)
         return 0
     except (SynologyError, ValueError, json.JSONDecodeError) as exc:
-        _emit_json({"error": str(exc)})
+        _emit_json({"error": redact_text(str(exc), secrets)}, extra_secrets=secrets)
         return 1
 
 
@@ -126,9 +154,12 @@ def cmd_inventory(argv: list[str] | None = None) -> int:
     _add_common_conn_args(parser)
     parser.add_argument("--format", choices=["json", "table"], default="table")
     args = parser.parse_args(argv)
+    secrets: tuple[str, ...] = ()
     try:
         cfg = _config_from_args(args)
+        secrets = (cfg.password, cfg.otp_code, cfg.device_id)
         with SynologyClient(cfg) as client:
+            secrets = client._known_secrets()
             inventory: dict[str, Any] = {}
             for key, api, method, ver in (
                 ("dsm_info", "SYNO.DSM.Info", "getinfo", 2),
@@ -140,9 +171,9 @@ def cmd_inventory(argv: list[str] | None = None) -> int:
                 try:
                     inventory[key] = client.call(api, method, version=ver)
                 except SynologyError as exc:
-                    inventory[key] = {"_unavailable": str(exc)}
+                    inventory[key] = {"_unavailable": redact_text(str(exc), secrets)}
         if args.format == "json":
-            _emit_json(inventory)
+            _emit_json(inventory, extra_secrets=secrets)
         else:
             info = inventory.get("dsm_info", {})
             print(f"Model: {info.get('model', 'UNKNOWN')} | DSM: {info.get('version_string', 'UNKNOWN')}")
@@ -156,7 +187,7 @@ def cmd_inventory(argv: list[str] | None = None) -> int:
                     print(f"{section}: UNKNOWN")
         return 0
     except (SynologyError, ValueError) as exc:
-        _emit_json({"error": str(exc)})
+        _emit_json({"error": redact_text(str(exc), secrets)}, extra_secrets=secrets)
         return 1
 
 
@@ -166,21 +197,24 @@ def cmd_audit(argv: list[str] | None = None) -> int:
     parser.add_argument("--format", choices=["table", "json"], default="table")
     parser.add_argument("--html-out", default=None, help="Optional path to write escaped HTML report.")
     args = parser.parse_args(argv)
+    secrets: tuple[str, ...] = ()
     try:
         cfg = _config_from_args(args)
+        secrets = (cfg.password, cfg.otp_code, cfg.device_id)
         with SynologyClient(cfg) as client:
+            secrets = client._known_secrets()
             report = run_audit(client)
         if args.html_out:
             out_path = Path(args.html_out)
             out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text(render_audit_html(report), encoding="utf-8")
         if args.format == "json":
-            _emit_json(report)
+            _emit_json(report, extra_secrets=secrets)
         else:
             print(render_audit_table(report))
         return 0
     except (SynologyError, ValueError) as exc:
-        _emit_json({"error": str(exc)})
+        _emit_json({"error": redact_text(str(exc), secrets)}, extra_secrets=secrets)
         return 1
 
 
@@ -188,14 +222,18 @@ def cmd_mcp(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the 2-tool stdio JSON-RPC 2.0 Synology MCP server.")
     _add_common_conn_args(parser, auto_env_default=False)
     args = parser.parse_args(argv)
-    cfg = load_config(
-        env_file=args.env_file,
-        auto_load_cwd_env=False,  # Safety: MCP server NEVER auto-loads CWD .env
-        url_override=args.url,
-        ca_bundle_override=args.ca_bundle,
-        insecure_local_override=True if args.insecure_local else None,
-        timeout_override=args.timeout,
-    )
+    try:
+        cfg = load_config(
+            env_file=args.env_file,
+            auto_load_cwd_env=False,  # Safety: MCP server NEVER auto-loads CWD .env
+            url_override=args.url,
+            ca_bundle_override=args.ca_bundle,
+            insecure_local_override=True if args.insecure_local else None,
+            timeout_override=args.timeout,
+        )
+    except ValueError as exc:
+        print(json.dumps({"error": str(exc)}, ensure_ascii=True), file=sys.stderr)
+        return 2
     return serve_stdio(cfg)
 
 
@@ -213,6 +251,15 @@ def cmd_mock_server(argv: list[str] | None = None) -> int:
         res = run_self_test()
         _emit_json(res)
         return 0
+    if not is_loopback_host(args.host):
+        print(
+            json.dumps(
+                {"error": f"Refusing non-loopback --host {args.host!r}; use 127.0.0.1, localhost, or ::1."},
+                ensure_ascii=True,
+            ),
+            file=sys.stderr,
+        )
+        return 2
     state = MockSynologyState(username=args.username, password=args.password, scenario=args.scenario)
     with MockSynologyServer(host=args.host, port=args.port, state=state, cert_out=args.cert_out) as srv:
         info: dict[str, Any] = {
@@ -220,10 +267,9 @@ def cmd_mock_server(argv: list[str] | None = None) -> int:
             "ca_bundle": str(srv.cert_path),
             "scenario": args.scenario,
             "username": args.username,
-            "password": args.password,
+            "password_set": bool(args.password),
+            "otp_required": bool(state.otp_required),
         }
-        if state.otp_required:
-            info["otp_code"] = state.valid_otp
         print(json.dumps(info, ensure_ascii=True), flush=True)
         try:
             import time

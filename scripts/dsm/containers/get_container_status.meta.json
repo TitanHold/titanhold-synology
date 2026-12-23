@@ -14,8 +14,9 @@
   "output_format": "text",
   "variables": [],
   "exit_codes": {
-    "0": "Container status listed (or UNKNOWN printed if unavailable)",
-    "1": "Unexpected shell failure"
+    "0": "Container status listed and no unhealthy/non-zero exited containers detected",
+    "1": "Degraded/failed (unhealthy or non-zero exited container detected)",
+    "3": "UNKNOWN (docker CLI missing or docker ps failed)"
   },
   "tags": ["containers", "docker", "diagnostics"],
   "last_reviewed": "2026-12-21"

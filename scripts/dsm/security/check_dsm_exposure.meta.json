@@ -14,8 +14,9 @@
   "output_format": "text",
   "variables": [],
   "exit_codes": {
-    "0": "Exposure report printed",
-    "1": "Unexpected shell failure"
+    "0": "Exposure report collected with no critical findings",
+    "1": "Degraded/failed (e.g. PermitRootLogin yes enabled)",
+    "3": "UNKNOWN (socket tool missing/failed or sshd_config unreadable)"
   },
   "tags": ["security", "ssh", "ports", "dsm"],
   "last_reviewed": "2026-12-21"

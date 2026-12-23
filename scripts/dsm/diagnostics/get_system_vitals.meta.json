@@ -14,8 +14,9 @@
   "output_format": "text",
   "variables": [],
   "exit_codes": {
-    "0": "Vitals collected",
-    "1": "Unexpected shell failure"
+    "0": "All system vitals collected",
+    "1": "Unexpected shell failure",
+    "3": "UNKNOWN (one or more vitals files or commands unavailable)"
   },
   "tags": ["diagnostics", "vitals", "dsm"],
   "last_reviewed": "2026-12-21"
