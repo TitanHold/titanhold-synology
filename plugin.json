@@ -10,7 +10,7 @@
   "homepage": "https://titanhold.ca",
   "repository": {
     "type": "git",
-    "url": "https://github.com/adpaolucci/titanhold-synology"
+    "url": "https://github.com/TitanHold/titanhold-synology"
   },
   "suggestedPrompts": [
     "Search the Synology SYNO.* API registry for storage pool and SMART endpoints",

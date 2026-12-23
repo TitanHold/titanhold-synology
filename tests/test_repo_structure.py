@@ -44,7 +44,6 @@ class TestRepoStructure(unittest.TestCase):
             shutil.copy(ROOT / "schemas" / "script-meta.schema.json", tmp_root / "schemas" / "script-meta.schema.json")
             (tmp_root / "docs").mkdir()
             (tmp_root / "tests").mkdir()
-            (tmp_root / "audits").mkdir()
             (tmp_root / "scripts" / "dsm" / "diagnostics").mkdir(parents=True)
 
             # Markdown: ignore links in fenced blocks & inline code, reject file:// and root escape
@@ -121,12 +120,11 @@ class TestRepoStructure(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            # Secret regex: flag real password in config.yml, allow .env.example/docs/tests/audits
+            # Secret regex: flag real password in config.yml, allow .env.example/docs/tests
             (tmp_root / "config.yml").write_text("SYNO_PASSWORD=SuperRealSecret99\n", encoding="utf-8")
             (tmp_root / ".env.example").write_text("SYNO_PASSWORD=SuperRealSecret99\n", encoding="utf-8")
             (tmp_root / "docs" / "sample.md").write_text("SYNO_PASSWORD=SuperRealSecret99\n", encoding="utf-8")
             (tmp_root / "tests" / "fixture.txt").write_text("SYNO_PASSWORD=SuperRealSecret99\n", encoding="utf-8")
-            (tmp_root / "audits" / "report.md").write_text("SYNO_PASSWORD=SuperRealSecret99\n", encoding="utf-8")
 
             errs = validate_repo.validate(tmp_root)
             joined = "\n".join(errs)
@@ -143,7 +141,6 @@ class TestRepoStructure(unittest.TestCase):
             self.assertNotIn(".env.example: matched Synology secret pattern", joined)
             self.assertNotIn("docs/sample.md: matched Synology secret pattern", joined)
             self.assertNotIn("tests/fixture.txt: matched Synology secret pattern", joined)
-            self.assertNotIn("audits/report.md: matched Synology secret pattern", joined)
 
     def test_snippets_hardening_checks(self) -> None:
         ps_src = (ROOT / "scripts" / "snippets" / "powershell.ps1").read_text(encoding="utf-8")

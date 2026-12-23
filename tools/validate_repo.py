@@ -60,7 +60,7 @@ SYNO_SECRET_PATTERNS = (
     ),
 )
 
-SYNO_SECRET_SKIP_PREFIXES = ("audits/", "tests/", "docs/", "knowledge/")
+SYNO_SECRET_SKIP_PREFIXES = ("tests/", "docs/", "knowledge/")
 MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)#\s]+)(?:#[^)]*)?\)")
 FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 INLINE_CODE_RE = re.compile(r"(`+)(?!`)(.*?)(?<!`)\1(?!`)")
