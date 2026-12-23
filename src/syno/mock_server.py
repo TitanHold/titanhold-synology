@@ -738,6 +738,7 @@ class MockSynologyServer:
                 self._dispatch(merged)
 
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
         server = _QuietTLSServer((self.host, self.port), _Handler, ctx)
         self._server = server

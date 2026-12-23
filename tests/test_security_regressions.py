@@ -153,6 +153,7 @@ class TestP0SecurityRegressions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cert, key = generate_self_signed_cert(Path(tmp))
             srv_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            srv_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             srv_ctx.load_cert_chain(certfile=str(cert), keyfile=str(key))
 
             target_srv = HTTPServer(("127.0.0.1", 0), _TargetHandler)
@@ -523,6 +524,7 @@ class TestP1LifecycleAndMonitoringRegressions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cert, key = generate_self_signed_cert(Path(tmp))
             srv_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            srv_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             srv_ctx.load_cert_chain(certfile=str(cert), keyfile=str(key))
             srv = HTTPServer(("127.0.0.1", 0), _FlakyHandler)
             srv.socket = srv_ctx.wrap_socket(srv.socket, server_side=True)
