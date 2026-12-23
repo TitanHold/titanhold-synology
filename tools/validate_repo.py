@@ -48,15 +48,53 @@ SECRET_PATTERNS = (
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
 )
 
+SYNO_SECRET_PATTERNS = (
+    re.compile(
+        r"""(?im)^\s*(?:export\s+)?SYNO_PASSWORD\s*=\s*['"]?(?!['"]|\$\{|replace|change-?me|your[-_]|example|mock|test|dummy|<)([^\s'"#]{6,})"""
+    ),
+    re.compile(
+        r"""(?im)^\s*(?:export\s+)?SYNO_OTP_CODE\s*=\s*['"]?([0-9]{6})['"]?\s*(?:#.*)?$"""
+    ),
+    re.compile(
+        r"""(?i)(?:[?&]|["'])_sid(?:["']\s*[:=]\s*["']|=)(?!\$\{|\[REDACTED\]|example|mock|sid_)[A-Za-z0-9._-]{16,}"""
+    ),
+)
+
+SYNO_SECRET_SKIP_PREFIXES = ("audits/", "tests/", "docs/", "knowledge/")
 MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)#\s]+)(?:#[^)]*)?\)")
+FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+INLINE_CODE_RE = re.compile(r"(`+)(?!`)(.*?)(?<!`)\1(?!`)")
 
 
-def _iter_files() -> list[Path]:
+def _strip_markdown_code(text: str) -> str:
+    """Remove fenced code blocks and inline code spans before Markdown link scanning."""
+    out_lines: list[str] = []
+    fence_char = ""
+    fence_len = 0
+    for line in text.splitlines():
+        if fence_char:
+            stripped = line.lstrip()
+            close_m = re.match(rf"^({re.escape(fence_char)}{{{fence_len},}})\s*$", stripped)
+            if close_m:
+                fence_char = ""
+                fence_len = 0
+            continue
+        open_m = FENCE_OPEN_RE.match(line)
+        if open_m:
+            marker = open_m.group(1)
+            fence_char = marker[0]
+            fence_len = len(marker)
+            continue
+        out_lines.append(INLINE_CODE_RE.sub("", line))
+    return "\n".join(out_lines)
+
+
+def _iter_files(root: Path) -> list[Path]:
     files: list[Path] = []
-    for p in ROOT.rglob("*"):
+    for p in root.rglob("*"):
         if not p.is_file():
             continue
-        if any(part in SKIP_DIRS for part in p.relative_to(ROOT).parts):
+        if any(part in SKIP_DIRS for part in p.relative_to(root).parts):
             continue
         files.append(p)
     return sorted(files)
@@ -130,13 +168,57 @@ def _check_json_against_schema(obj: Any, schema: dict[str, Any], label: str, err
         errors.append(f"{label}: value {obj!r} not in enum {schema['enum']}")
 
 
-def validate() -> list[str]:
-    errors: list[str] = []
-    files = _iter_files()
+def _check_variable_defaults(data: dict[str, Any], label: str, errors: list[str]) -> None:
+    variables = data.get("variables")
+    if not isinstance(variables, list):
+        return
+    for idx, var in enumerate(variables):
+        if not isinstance(var, dict) or "default" not in var:
+            continue
+        default_val = var["default"]
+        if default_val is None:
+            continue
+        vtype = var.get("type")
+        valid = (
+            (vtype == "boolean" and type(default_val) is bool)
+            or (vtype == "integer" and type(default_val) is int)
+            or (vtype in ("string", "secret") and type(default_val) is str)
+        )
+        if not valid:
+            errors.append(
+                f"{label}: variables[{idx}] ({var.get('name', '?')}) default {default_val!r} does not match declared type '{vtype}'"
+            )
 
-    # 1. Hygiene: BOM, UTF-8, LF endings, secret scan
+
+def _validate_markdown_links(md: Path, root_resolved: Path, errors: list[str]) -> None:
+    rel = md.relative_to(root_resolved).as_posix()
+    text = _strip_markdown_code(md.read_text(encoding="utf-8"))
+    for m in MD_LINK_RE.finditer(text):
+        target = m.group(1)
+        target_lower = target.lower()
+        if target_lower.startswith("file://"):
+            errors.append(f"{rel}: disallowed file:// link '{target}'")
+            continue
+        if target_lower.startswith(("http://", "https://", "mailto:")):
+            continue
+        resolved = (md.parent / target).resolve()
+        try:
+            resolved.relative_to(root_resolved)
+        except ValueError:
+            errors.append(f"{rel}: relative link escapes repo root '{target}'")
+            continue
+        if not resolved.exists():
+            errors.append(f"{rel}: broken relative link '{target}'")
+
+
+def validate(root: Path = ROOT) -> list[str]:
+    errors: list[str] = []
+    root_resolved = root.resolve()
+    files = _iter_files(root_resolved)
+
+    # 1. Hygiene: BOM, UTF-8, LF endings (incl. bare CR), secret scan
     for p in files:
-        rel = p.relative_to(ROOT).as_posix()
+        rel = p.relative_to(root_resolved).as_posix()
         raw = p.read_bytes()
         if raw.startswith(b"\xef\xbb\xbf"):
             errors.append(f"{rel}: contains UTF-8 BOM")
@@ -146,97 +228,131 @@ def validate() -> list[str]:
             except UnicodeDecodeError as exc:
                 errors.append(f"{rel}: invalid UTF-8 ({exc})")
                 continue
-            if p.suffix not in CRLF_EXTS and b"\r\n" in raw:
-                errors.append(f"{rel}: contains CRLF line endings (expected LF)")
+            if p.suffix not in CRLF_EXTS and b"\r" in raw:
+                if b"\r\n" in raw:
+                    errors.append(f"{rel}: contains CRLF line endings (expected LF)")
+                else:
+                    errors.append(f"{rel}: contains bare CR byte(s) (expected LF)")
             for pat in SECRET_PATTERNS:
                 if pat.search(text):
                     errors.append(f"{rel}: matched secret pattern {pat.pattern}")
+            if (
+                p.suffix != ".example"
+                and not rel.endswith(".env.example")
+                and rel != "tools/validate_repo.py"
+                and not rel.startswith(SYNO_SECRET_SKIP_PREFIXES)
+            ):
+                for pat in SYNO_SECRET_PATTERNS:
+                    if pat.search(text):
+                        errors.append(f"{rel}: matched Synology secret pattern {pat.pattern}")
 
-    # 2. Script metadata schemas, script_path existence & duplicate IDs
-    script_schema = json.loads((ROOT / "schemas" / "script-meta.schema.json").read_text(encoding="utf-8"))
-    seen_script_ids: set[str] = set()
-    meta_files = sorted(
-        list((ROOT / "scripts" / "dsm").rglob("*.meta.json"))
-        + list((ROOT / "scripts" / "_templates").glob("*.meta.json"))
-    )
-    for mp in meta_files:
-        rel = mp.relative_to(ROOT).as_posix()
-        data = json.loads(mp.read_text(encoding="utf-8"))
-        _check_json_against_schema(data, script_schema, rel, errors)
-        sid = data.get("id")
-        if sid in seen_script_ids:
-            errors.append(f"{rel}: duplicate script id '{sid}'")
-        elif sid:
-            seen_script_ids.add(sid)
-        sp = data.get("script_path", "")
-        if sp and not (ROOT / sp).is_file():
-            errors.append(f"{rel}: missing script_path '{sp}'")
+    # 2. Script metadata schemas, script_path existence, stem equality, default types & duplicate IDs
+    script_schema_path = root_resolved / "schemas" / "script-meta.schema.json"
+    if script_schema_path.is_file():
+        script_schema = json.loads(script_schema_path.read_text(encoding="utf-8"))
+        seen_script_ids: set[str] = set()
+        dsm_dir = root_resolved / "scripts" / "dsm"
+        tpl_dir = root_resolved / "scripts" / "_templates"
+        meta_files = sorted(
+            (list(dsm_dir.rglob("*.meta.json")) if dsm_dir.is_dir() else [])
+            + (list(tpl_dir.glob("*.meta.json")) if tpl_dir.is_dir() else [])
+        )
+        for mp in meta_files:
+            rel = mp.relative_to(root_resolved).as_posix()
+            data = json.loads(mp.read_text(encoding="utf-8"))
+            _check_json_against_schema(data, script_schema, rel, errors)
+            _check_variable_defaults(data, rel, errors)
+            sid = data.get("id")
+            if sid in seen_script_ids:
+                errors.append(f"{rel}: duplicate script id '{sid}'")
+            elif sid:
+                seen_script_ids.add(sid)
+            sp = data.get("script_path", "")
+            if sp:
+                sp_path = (root_resolved / sp).resolve()
+                try:
+                    sp_path.relative_to(root_resolved)
+                except ValueError:
+                    errors.append(f"{rel}: script_path escapes repo root '{sp}'")
+                else:
+                    if not sp_path.is_file():
+                        errors.append(f"{rel}: missing script_path '{sp}'")
+                    elif dsm_dir.is_dir() and mp.is_relative_to(dsm_dir):
+                        expected_script = mp.with_name(mp.name[: -len(".meta.json")] + ".sh").resolve()
+                        if sp_path != expected_script:
+                            errors.append(
+                                f"{rel}: script_path '{sp}' must match companion script "
+                                f"'{expected_script.relative_to(root_resolved).as_posix()}'"
+                            )
 
-    # Every .sh under scripts/dsm/ must have a paired .meta.json
-    for sh_file in sorted((ROOT / "scripts" / "dsm").rglob("*.sh")):
-        meta_file = sh_file.with_suffix(".meta.json")
-        if not meta_file.is_file():
-            errors.append(f"{sh_file.relative_to(ROOT).as_posix()}: missing companion .meta.json")
+        # Every .sh under scripts/dsm/ must have a paired .meta.json
+        if dsm_dir.is_dir():
+            for sh_file in sorted(dsm_dir.rglob("*.sh")):
+                meta_file = sh_file.with_suffix(".meta.json")
+                if not meta_file.is_file():
+                    errors.append(f"{sh_file.relative_to(root_resolved).as_posix()}: missing companion .meta.json")
 
     # 3. Blueprint schemas & duplicate IDs
-    bp_schema = json.loads((ROOT / "schemas" / "blueprint.schema.json").read_text(encoding="utf-8"))
-    seen_bp_ids: set[str] = set()
-    for bp in sorted((ROOT / "blueprints").rglob("*.json")):
-        rel = bp.relative_to(ROOT).as_posix()
-        data = json.loads(bp.read_text(encoding="utf-8"))
-        _check_json_against_schema(data, bp_schema, rel, errors)
-        bid = data.get("id")
-        if bid in seen_bp_ids:
-            errors.append(f"{rel}: duplicate blueprint id '{bid}'")
-        elif bid:
-            seen_bp_ids.add(bid)
+    bp_schema_path = root_resolved / "schemas" / "blueprint.schema.json"
+    bp_dir = root_resolved / "blueprints"
+    if bp_schema_path.is_file() and bp_dir.is_dir():
+        bp_schema = json.loads(bp_schema_path.read_text(encoding="utf-8"))
+        seen_bp_ids: set[str] = set()
+        for bp in sorted(bp_dir.rglob("*.json")):
+            rel = bp.relative_to(root_resolved).as_posix()
+            data = json.loads(bp.read_text(encoding="utf-8"))
+            _check_json_against_schema(data, bp_schema, rel, errors)
+            bid = data.get("id")
+            if bid in seen_bp_ids:
+                errors.append(f"{rel}: duplicate blueprint id '{bid}'")
+            elif bid:
+                seen_bp_ids.add(bid)
 
     # 4. plugin.json & .agents/skills.json & skills/*/SKILL.md
-    plugin = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
-    extra_plugin = set(plugin.keys()) - ALLOWED_PLUGIN_FIELDS
-    if extra_plugin:
-        errors.append(f"plugin.json: disallowed top-level fields {sorted(extra_plugin)}")
-    if plugin.get("logo") and not (ROOT / plugin["logo"]).is_file():
-        errors.append(f"plugin.json: missing logo asset {plugin['logo']}")
+    plugin_path = root_resolved / "plugin.json"
+    if plugin_path.is_file():
+        plugin = json.loads(plugin_path.read_text(encoding="utf-8"))
+        extra_plugin = set(plugin.keys()) - ALLOWED_PLUGIN_FIELDS
+        if extra_plugin:
+            errors.append(f"plugin.json: disallowed top-level fields {sorted(extra_plugin)}")
+        if plugin.get("logo") and not (root_resolved / plugin["logo"]).is_file():
+            errors.append(f"plugin.json: missing logo asset {plugin['logo']}")
 
-    skills_cfg = json.loads((ROOT / ".agents" / "skills.json").read_text(encoding="utf-8"))
-    for entry in skills_cfg.get("entries", []):
-        if not (ROOT / entry["path"]).is_dir():
-            errors.append(f".agents/skills.json: missing directory {entry['path']}")
+    skills_cfg_path = root_resolved / ".agents" / "skills.json"
+    if skills_cfg_path.is_file():
+        skills_cfg = json.loads(skills_cfg_path.read_text(encoding="utf-8"))
+        for entry in skills_cfg.get("entries", []):
+            if not (root_resolved / entry["path"]).is_dir():
+                errors.append(f".agents/skills.json: missing directory {entry['path']}")
 
-    for sdir in sorted(p for p in (ROOT / "skills").iterdir() if p.is_dir()):
-        sm = sdir / "SKILL.md"
-        if not sm.is_file():
-            errors.append(f"skills/{sdir.name}: missing SKILL.md")
-            continue
-        text = sm.read_text(encoding="utf-8")
-        if not text.startswith("---\n") or "\n---\n" not in text[4:]:
-            errors.append(f"skills/{sdir.name}/SKILL.md: missing YAML frontmatter")
-            continue
-        fm = text[4:].split("\n---\n", 1)[0]
-        keys = set(re.findall(r"^([A-Za-z0-9_-]+):", fm, re.MULTILINE))
-        if keys != {"name", "description"}:
-            errors.append(f"skills/{sdir.name}/SKILL.md: unexpected frontmatter keys {sorted(keys)}")
-        nm = re.search(r"^name:\s*([a-z0-9-]+)\s*$", fm, re.MULTILINE)
-        if not nm or nm.group(1) != sdir.name:
-            errors.append(f"skills/{sdir.name}/SKILL.md: name does not match directory")
-
-    # 5. Relative Markdown links
-    for md in [p for p in files if p.suffix == ".md"]:
-        rel = md.relative_to(ROOT).as_posix()
-        text = md.read_text(encoding="utf-8")
-        for m in MD_LINK_RE.finditer(text):
-            target = m.group(1)
-            if target.startswith(("http://", "https://", "mailto:")):
+    skills_dir = root_resolved / "skills"
+    if skills_dir.is_dir():
+        for sdir in sorted(p for p in skills_dir.iterdir() if p.is_dir()):
+            sm = sdir / "SKILL.md"
+            if not sm.is_file():
+                errors.append(f"skills/{sdir.name}: missing SKILL.md")
                 continue
-            resolved = (md.parent / target).resolve()
-            if not resolved.exists():
-                errors.append(f"{rel}: broken relative link '{target}'")
+            text = sm.read_text(encoding="utf-8")
+            if not text.startswith("---\n") or "\n---\n" not in text[4:]:
+                errors.append(f"skills/{sdir.name}/SKILL.md: missing YAML frontmatter")
+                continue
+            fm = text[4:].split("\n---\n", 1)[0]
+            keys = set(re.findall(r"^([A-Za-z0-9_-]+):", fm, re.MULTILINE))
+            if keys != {"name", "description"}:
+                errors.append(f"skills/{sdir.name}/SKILL.md: unexpected frontmatter keys {sorted(keys)}")
+            nm = re.search(r"^name:\s*([a-z0-9-]+)\s*$", fm, re.MULTILINE)
+            if not nm or nm.group(1) != sdir.name:
+                errors.append(f"skills/{sdir.name}/SKILL.md: name does not match directory")
 
-    # 6. Catalog freshness
-    cat_path = ROOT / "docs" / "CATALOG.md"
-    if not cat_path.is_file() or cat_path.read_text(encoding="utf-8") != build_catalog.render_catalog():
-        errors.append("docs/CATALOG.md: out of date (run tools/build_catalog.py)")
+    # 5. Relative Markdown links (code stripped, file:// rejected, repo-root containment enforced)
+    for md in [p for p in files if p.suffix == ".md"]:
+        _validate_markdown_links(md, root_resolved, errors)
+
+    # 6. Catalog freshness (only when validating the real repository root)
+    if root_resolved == ROOT.resolve():
+        cat_path = root_resolved / "docs" / "CATALOG.md"
+        if not cat_path.is_file() or cat_path.read_text(encoding="utf-8") != build_catalog.render_catalog():
+            errors.append("docs/CATALOG.md: out of date (run tools/build_catalog.py)")
 
     return errors
 

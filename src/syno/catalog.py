@@ -186,6 +186,11 @@ API_REGISTRY: tuple[SynoApiEntry, ...] = (
         read_methods=("list", "get", "get_output"),
         write_methods=("create", "set", "delete", "run", "enable", "disable"),
         summary="Inspect DSM Task Scheduler jobs and outputs, or run/manage tasks.",
+        dsm_notes=(
+            "SECURITY NOTE: get_output returns task script stdout/stderr and may expose secrets, "
+            "tokens, or sensitive paths into logs or LLM context. Avoid calling get_output on "
+            "credential-handling or untrusted tasks."
+        ),
     ),
     SynoApiEntry(
         api="SYNO.Core.User",

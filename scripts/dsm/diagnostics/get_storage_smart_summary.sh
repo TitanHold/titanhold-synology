@@ -6,12 +6,20 @@ has_fail=0
 has_unknown=0
 
 printf '%s\n' "=== Software RAID (/proc/mdstat) ==="
-if [ -r /proc/mdstat ]; then
+if [ -r /proc/mdstat ] && command -v cat >/dev/null 2>&1; then
   cat /proc/mdstat
-  if grep -E '\[[U_]*_[U_]*\]' /proc/mdstat >/dev/null 2>&1; then
-    printf '%s\n' "FAIL: degraded RAID array detected in /proc/mdstat"
-    has_fail=1
+  if command -v grep >/dev/null 2>&1; then
+    if grep -E '\[[U_]*_[U_]*\]' /proc/mdstat >/dev/null 2>&1; then
+      printf '%s\n' "FAIL: degraded RAID array detected in /proc/mdstat"
+      has_fail=1
+    fi
+  else
+    printf '%s\n' "UNKNOWN: grep not found on PATH"
+    has_unknown=1
   fi
+elif [ -r /proc/mdstat ]; then
+  printf '%s\n' "UNKNOWN: cat not found on PATH"
+  has_unknown=1
 else
   printf '%s\n' "UNKNOWN: /proc/mdstat not readable"
   has_unknown=1

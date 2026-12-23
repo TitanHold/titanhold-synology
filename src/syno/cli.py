@@ -24,7 +24,9 @@ from .mock_server import (
 
 
 def _add_common_conn_args(parser: argparse.ArgumentParser, *, auto_env_default: bool = True) -> None:
-    parser.add_argument("--env-file", default=None, help="Explicit .env file path (overrides default .env lookup).")
+    env_group = parser.add_mutually_exclusive_group()
+    env_group.add_argument("--env-file", default=None, help="Explicit .env file path (overrides default .env lookup).")
+    env_group.add_argument("--no-env-file", action="store_true", help="Disable auto-loading CWD .env file.")
     parser.add_argument("--url", default=None, help="DSM base URL (e.g. https://127.0.0.1:5001).")
     parser.add_argument("--ca-bundle", default=None, help="PEM CA bundle or exported NAS certificate path.")
     parser.add_argument("--insecure-local", action="store_true", help="Disable TLS verification (trusted LAN only).")
@@ -35,7 +37,7 @@ def _add_common_conn_args(parser: argparse.ArgumentParser, *, auto_env_default: 
 def _config_from_args(args: argparse.Namespace, *, allow_writes: bool = False):
     return load_config(
         env_file=args.env_file,
-        auto_load_cwd_env=bool(getattr(args, "_auto_env", True)) and args.env_file is None,
+        auto_load_cwd_env=bool(getattr(args, "_auto_env", True)) and args.env_file is None and not args.no_env_file,
         url_override=args.url,
         ca_bundle_override=args.ca_bundle,
         insecure_local_override=True if args.insecure_local else None,
@@ -55,7 +57,7 @@ def cmd_health_check(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         cfg = _config_from_args(args)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         _emit_json({"mode": "offline", "status": "error", "error": str(exc)})
         return 1
     summary = cfg.public_summary()
@@ -144,7 +146,7 @@ def cmd_request(argv: list[str] | None = None) -> int:
             client.logout()
         _emit_json({"api": safe_api, "method": safe_method, "data": data}, extra_secrets=secrets)
         return 0
-    except (SynologyError, ValueError, json.JSONDecodeError) as exc:
+    except (SynologyError, ValueError, OSError, json.JSONDecodeError) as exc:
         _emit_json({"error": redact_text(str(exc), secrets)}, extra_secrets=secrets)
         return 1
 
@@ -177,6 +179,18 @@ def cmd_inventory(argv: list[str] | None = None) -> int:
         else:
             info = inventory.get("dsm_info", {})
             print(f"Model: {info.get('model', 'UNKNOWN')} | DSM: {info.get('version_string', 'UNKNOWN')}")
+            storage_val = inventory.get("storage", {})
+            if isinstance(storage_val, dict) and "_unavailable" in storage_val:
+                print(f"storage: UNKNOWN ({storage_val['_unavailable']})")
+            elif isinstance(storage_val, dict):
+                parts: list[str] = []
+                for subkey, label in (("storagePools", "pool(s)"), ("volumes", "volume(s)"), ("disks", "disk(s)")):
+                    sub = storage_val.get(subkey)
+                    if isinstance(sub, list):
+                        parts.append(f"{len(sub)} {label}")
+                print(f"storage: {', '.join(parts)}" if parts else "storage: UNKNOWN")
+            else:
+                print("storage: UNKNOWN")
             for section in ("shares", "packages", "containers"):
                 val = inventory.get(section, {})
                 if isinstance(val, dict) and "_unavailable" in val:
@@ -186,7 +200,7 @@ def cmd_inventory(argv: list[str] | None = None) -> int:
                 else:
                     print(f"{section}: UNKNOWN")
         return 0
-    except (SynologyError, ValueError) as exc:
+    except (SynologyError, ValueError, OSError) as exc:
         _emit_json({"error": redact_text(str(exc), secrets)}, extra_secrets=secrets)
         return 1
 
@@ -196,6 +210,12 @@ def cmd_audit(argv: list[str] | None = None) -> int:
     _add_common_conn_args(parser)
     parser.add_argument("--format", choices=["table", "json"], default="table")
     parser.add_argument("--html-out", default=None, help="Optional path to write escaped HTML report.")
+    parser.add_argument(
+        "--fail-on",
+        choices=["never", "fail", "warn", "unknown"],
+        default="never",
+        help="Exit 1 if summary includes findings at or above threshold: fail (FAIL), warn (FAIL/WARN), or unknown (FAIL/WARN/UNKNOWN).",
+    )
     args = parser.parse_args(argv)
     secrets: tuple[str, ...] = ()
     try:
@@ -212,8 +232,18 @@ def cmd_audit(argv: list[str] | None = None) -> int:
             _emit_json(report, extra_secrets=secrets)
         else:
             print(render_audit_table(report))
+        summary = report.get("summary", {}) if isinstance(report, dict) else {}
+        fail_count = int(summary.get("FAIL", 0))
+        warn_count = int(summary.get("WARN", 0))
+        unknown_count = int(summary.get("UNKNOWN", 0))
+        if args.fail_on == "fail" and fail_count > 0:
+            return 1
+        if args.fail_on == "warn" and (fail_count > 0 or warn_count > 0):
+            return 1
+        if args.fail_on == "unknown" and (fail_count > 0 or warn_count > 0 or unknown_count > 0):
+            return 1
         return 0
-    except (SynologyError, ValueError) as exc:
+    except (SynologyError, ValueError, OSError) as exc:
         _emit_json({"error": redact_text(str(exc), secrets)}, extra_secrets=secrets)
         return 1
 
@@ -231,7 +261,7 @@ def cmd_mcp(argv: list[str] | None = None) -> int:
             insecure_local_override=True if args.insecure_local else None,
             timeout_override=args.timeout,
         )
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=True), file=sys.stderr)
         return 2
     return serve_stdio(cfg)

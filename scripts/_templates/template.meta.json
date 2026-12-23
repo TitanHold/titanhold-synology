@@ -17,8 +17,8 @@
       "name": "DRY_RUN",
       "type": "boolean",
       "required": false,
-      "default": "0",
-      "description": "Set to 1 to preview actions without mutating system state."
+      "default": false,
+      "description": "Boolean flag (JSON default false; pass 0 or 1 in sh env) to preview actions without mutating system state."
     }
   ],
   "exit_codes": {

@@ -249,8 +249,7 @@ class TestP0SecurityRegressions(unittest.TestCase):
             with contextlib.redirect_stdout(buf):
                 rc = cmd_request(
                     [
-                        "--env-file",
-                        "/nonexistent",
+                        "--no-env-file",
                         "--url",
                         srv.url,
                         "--ca-bundle",
@@ -262,6 +261,7 @@ class TestP0SecurityRegressions(unittest.TestCase):
                     ]
                 )
             self.assertEqual(rc, 1)
+            self.assertIn("Blocked", buf.getvalue())
             self.assertFalse(any(r["api"] == "SYNO.API.Auth" for r in state.request_log))
 
             # Case-insensitive reserved keys filtered out
@@ -578,8 +578,32 @@ class TestP1LifecycleAndMonitoringRegressions(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 2, msg=f"Expected exit 2 for MAX_LINES={bad_max!r}")
 
-        # Missing tools return exit 3 (UNKNOWN), never 0
+        # Missing DSM diagnostic tools return exit 3 (UNKNOWN), never 0 or 127
         with tempfile.TemporaryDirectory() as empty_bin:
+            posix_utils = (
+                "cat",
+                "grep",
+                "printf",
+                "tr",
+                "sed",
+                "head",
+                "tail",
+                "awk",
+                "cut",
+                "wc",
+                "sort",
+                "uname",
+                "df",
+                "uptime",
+                "free",
+            )
+            for tool in posix_utils:
+                p = shutil.which(tool)
+                if p:
+                    target = Path(empty_bin) / tool
+                    if not target.exists():
+                        target.symlink_to(p)
+
             for rel_script in (
                 "scripts/dsm/containers/get_container_status.sh",
                 "scripts/dsm/diagnostics/get_storage_smart_summary.sh",
@@ -598,10 +622,6 @@ class TestP1LifecycleAndMonitoringRegressions(unittest.TestCase):
             docker_bin = Path(empty_bin) / "docker"
             docker_bin.write_text("#!/bin/sh\nprintf 'NAMES\\tIMAGE\\tSTATUS\\napp\\tnginx\\tUp 5m (unhealthy)\\n'\n", encoding="utf-8")
             docker_bin.chmod(0o755)
-            for tool in ("grep", "printf"):
-                p = shutil.which(tool)
-                if p:
-                    (Path(empty_bin) / tool).symlink_to(p)
             res_unhealthy = subprocess.run(
                 [sh_bin, str(ROOT / "scripts/dsm/containers/get_container_status.sh")],
                 env={"PATH": empty_bin},

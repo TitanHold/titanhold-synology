@@ -24,11 +24,11 @@ case "$SYNO_URL" in
 esac
 syno_authority="${SYNO_URL#https://}"
 syno_authority="${syno_authority%%/*}"
-if [ -z "$syno_authority" ]; then
-  printf '%s\n' "ERROR: SYNO_URL must include a hostname" >&2
-  exit 2
-fi
 case "$syno_authority" in
+  ''|:*|\[\]|\[\]:*)
+    printf '%s\n' "ERROR: SYNO_URL must include a hostname" >&2
+    exit 2
+    ;;
   *@*)
     printf '%s\n' "ERROR: SYNO_URL must not contain embedded credentials" >&2
     exit 2
@@ -37,6 +37,12 @@ esac
 
 # 1. Unauthenticated API discovery (SYNO.API.Info)
 if [ -n "${SYNO_CA_BUNDLE:-}" ]; then
+  case "$SYNO_CA_BUNDLE" in
+    *[[:cntrl:]]*)
+      printf '%s\n' "ERROR: SYNO_CA_BUNDLE must not contain control characters" >&2
+      exit 2
+      ;;
+  esac
   curl -fsS --proto '=https' --proto-redir '=https' --max-redirs 0 \
     --connect-timeout 10 --max-time 25 --cacert "$SYNO_CA_BUNDLE" \
     "${SYNO_URL}/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth,SYNO.DSM.Info"

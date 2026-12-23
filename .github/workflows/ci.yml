@@ -39,7 +39,7 @@ jobs:
         run: uv run --offline python scripts/syno_mock_server.py --self-test
 
       - name: Run unit & real-TLS loopback E2E tests
-        run: uv run --offline python -m unittest discover -s tests -v
+        run: uv run --offline python -W error::ResourceWarning -m unittest discover -s tests -v
 
       - name: Check POSIX sh syntax and ShellCheck (BusyBox ash target)
         run: |
@@ -50,7 +50,7 @@ jobs:
           shellcheck -s sh "${sh_files[@]}"
 
   test-windows-ps51:
-    name: Windows PowerShell 5.1 (Tests, cp1252 MCP & PSScriptAnalyzer)
+    name: Windows (PS 5.1, pwsh, Validator, Tests & cp1252 MCP)
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -65,8 +65,11 @@ jobs:
       - name: Byte-compile Python sources
         run: uv run --offline python -m compileall -q src scripts tests tools
 
+      - name: Run offline repository validator
+        run: uv run --offline python tools/validate_repo.py
+
       - name: Run unit tests (offline)
-        run: uv run --offline python -m unittest discover -s tests -v
+        run: uv run --offline python -W error::ResourceWarning -m unittest discover -s tests -v
 
       - name: Verify MCP stdio server under cp1252 (PYTHONUTF8 cleared)
         shell: powershell
@@ -102,4 +105,25 @@ jobs:
             $findings | Format-Table -AutoSize
             exit 1
           }
-          Write-Output 'PS1_ANALYZER_OK'
+          Write-Output 'PS51_ANALYZER_OK'
+
+      - name: Parse-check and analyze PowerShell 7+ (pwsh) snippet
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer | Where-Object { $_.Version -eq [version]'1.25.0' })) {
+            Install-Module -Name PSScriptAnalyzer -RequiredVersion '1.25.0' -Scope CurrentUser -Force -AllowClobber
+          }
+          $errors = $null
+          $tokens = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD/scripts/snippets/powershell.ps1", [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Output $_.Message }
+            exit 1
+          }
+          $findings = Invoke-ScriptAnalyzer -Path "$PWD/scripts/snippets/powershell.ps1" -Settings "$PWD/PSScriptAnalyzerSettings.psd1" -Severity Error,Warning
+          if ($findings) {
+            $findings | Format-Table -AutoSize
+            exit 1
+          }
+          Write-Output 'PWSH_ANALYZER_OK'
