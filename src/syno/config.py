@@ -7,6 +7,7 @@ import ipaddress
 import os
 from pathlib import Path
 import re
+import sys
 from typing import Mapping
 from urllib.parse import urlparse
 
@@ -26,6 +27,7 @@ _ALLOWED_ENV_FILE_KEYS = frozenset(
 
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 _CONTROL_OR_WS_RE = re.compile(r"[\x00-\x1f\x7f\s]")
+_INLINE_COMMENT_RE = re.compile(r"\s+#")
 _LAN_SUFFIXES = (".local", ".lan", ".home.arpa", ".internal")
 _NUMERIC_LABEL_RE = re.compile(r"^(?:0x[0-9a-f]+|[0-9]+)$", re.IGNORECASE)
 _PRIVATE_V4_NETWORKS = (
@@ -146,11 +148,51 @@ def validate_base_url(url: str, *, allow_insecure_http: bool = False) -> str:
     return cleaned
 
 
-def load_env_file(path: Path | str) -> dict[str, str]:
+def _parse_env_value(raw: str) -> str:
+    val = raw.strip()
+    if not val:
+        return ""
+    if val[0] == "'":
+        end = val.find("'", 1)
+        if end != -1:
+            trailing = val[end + 1 :].strip()
+            if not trailing or trailing.startswith("#"):
+                return val[1:end]
+        return val
+    if val[0] == '"':
+        idx = 1
+        while idx < len(val):
+            if val[idx] == "\\" and idx + 1 < len(val) and val[idx + 1] == '"':
+                idx += 2
+                continue
+            if val[idx] == '"':
+                trailing = val[idx + 1 :].strip()
+                if not trailing or trailing.startswith("#"):
+                    return val[1:idx].replace('\\"', '"')
+                return val
+            idx += 1
+        return val
+    # Strip inline `# comment` only when preceded by whitespace (preserves unquoted `pass#word`).
+    return _INLINE_COMMENT_RE.split(val, maxsplit=1)[0].rstrip()
+
+
+def load_env_file(path: Path | str, *, missing_ok: bool = True) -> dict[str, str]:
     """Parse a .env file without mutating os.environ; strictly allowlists SYNO_* connection keys."""
     p = Path(path)
     if not p.is_file():
-        return {}
+        if missing_ok:
+            return {}
+        raise FileNotFoundError(f"SYNO env file not found: {p}")
+    if os.name == "posix":
+        try:
+            mode = p.stat().st_mode
+            if mode & 0o077:
+                print(
+                    f"WARNING: .env file {p} has loose permissions ({oct(mode & 0o777)}); recommend chmod 600.",
+                    file=sys.stderr,
+                )
+        except OSError:
+            pass
     result: dict[str, str] = {}
     for raw_line in p.read_text(encoding="utf-8-sig").splitlines():
         line = raw_line.strip()
@@ -164,10 +206,7 @@ def load_env_file(path: Path | str) -> dict[str, str]:
         key = key.strip()
         if key not in _ALLOWED_ENV_FILE_KEYS:
             continue
-        val = val.strip()
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
-            val = val[1:-1]
-        result[key] = val
+        result[key] = _parse_env_value(val)
     return result
 
 
@@ -223,11 +262,11 @@ def load_config(
     file_vals: dict[str, str] = {}
     loaded_from_cwd_env = False
     if env_file is not None:
-        file_vals = load_env_file(env_file)
+        file_vals = load_env_file(env_file, missing_ok=False)
     elif auto_load_cwd_env:
         default_env = Path(".env")
         if default_env.is_file():
-            file_vals = load_env_file(default_env)
+            file_vals = load_env_file(default_env, missing_ok=True)
             loaded_from_cwd_env = True
 
     def _from_env(key: str) -> bool:
@@ -239,15 +278,18 @@ def load_config(
         return file_vals.get(key, "")
 
     if loaded_from_cwd_env:
-        env_has_creds = _from_env("SYNO_USERNAME") or _from_env("SYNO_PASSWORD")
+        env_has_creds = any(
+            _from_env(k) for k in ("SYNO_USERNAME", "SYNO_PASSWORD", "SYNO_OTP_CODE", "SYNO_DEVICE_ID")
+        )
         url_from_cwd = url_override is None and not _from_env("SYNO_URL") and bool(file_vals.get("SYNO_URL"))
         ca_from_cwd = (
             ca_bundle_override is None and not _from_env("SYNO_CA_BUNDLE") and bool(file_vals.get("SYNO_CA_BUNDLE"))
         )
         if env_has_creds and (url_from_cwd or ca_from_cwd):
             raise ValueError(
-                "Refusing to mix SYNO_USERNAME/SYNO_PASSWORD from process env with SYNO_URL or SYNO_CA_BUNDLE "
-                "from an auto-loaded CWD .env file. Provide SYNO_URL/SYNO_CA_BUNDLE in process env or pass --env-file explicitly."
+                "Refusing to mix SYNO_USERNAME/SYNO_PASSWORD/SYNO_OTP_CODE/SYNO_DEVICE_ID from process env "
+                "with SYNO_URL or SYNO_CA_BUNDLE from an auto-loaded CWD .env file. Provide SYNO_URL/SYNO_CA_BUNDLE "
+                "in process env or pass --env-file explicitly."
             )
 
     # Security flags are read ONLY from process env or explicit CLI overrides, never from .env files.

@@ -116,7 +116,7 @@ class TestMockSimulation(unittest.TestCase):
                 }
                 # 1. syno_health_check.py --online
                 hc = subprocess.run(
-                    [sys.executable, str(ROOT / "scripts" / "syno_health_check.py"), "--env-file", "/nonexistent", "--online"],
+                    [sys.executable, str(ROOT / "scripts" / "syno_health_check.py"), "--no-env-file", "--online"],
                     env=env,
                     capture_output=True,
                     text=True,
@@ -127,7 +127,7 @@ class TestMockSimulation(unittest.TestCase):
 
                 # 2. syno_inventory.py --format json
                 inv = subprocess.run(
-                    [sys.executable, str(ROOT / "scripts" / "syno_inventory.py"), "--env-file", "/nonexistent", "--format", "json"],
+                    [sys.executable, str(ROOT / "scripts" / "syno_inventory.py"), "--no-env-file", "--format", "json"],
                     env=env,
                     capture_output=True,
                     text=True,
@@ -142,8 +142,7 @@ class TestMockSimulation(unittest.TestCase):
                     [
                         sys.executable,
                         str(ROOT / "scripts" / "syno_audit.py"),
-                        "--env-file",
-                        "/nonexistent",
+                        "--no-env-file",
                         "--format",
                         "json",
                         "--html-out",

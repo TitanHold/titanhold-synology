@@ -21,3 +21,4 @@ Synology DSM's default `/bin/sh` is **BusyBox `ash`**, not GNU Bash. Always writ
 
 - Prefer dedicated scripts under `scripts/dsm/` paired with `.meta.json`.
 - Enable "Send run details only when the script terminates abnormally" and exit explicitly (`exit 0` vs non-zero).
+- Never print secrets in Task Scheduler scripts; `SYNO.Core.TaskScheduler.get_output` can return script stdout/stderr into API responses, logs, or LLM context.

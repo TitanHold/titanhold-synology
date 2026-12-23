@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import sys
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Callable
 
 from . import __version__
 from .catalog import search_apis
@@ -69,10 +69,90 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
-def _tool_result(payload: Any, *, is_error: bool = False, extra_secrets: tuple[str, ...] = ()) -> dict[str, Any]:
-    text = json.dumps(redact_data(payload, extra_secrets), ensure_ascii=True, indent=2)
-    if len(text) > MAX_RESPONSE_CHARS:
-        text = text[:MAX_RESPONSE_CHARS] + "\n... [TRUNCATED]"
+def _best_list_prefix(build_obj: Callable[[int], dict[str, Any]], total: int, max_chars: int) -> str | None:
+    zero_text = json.dumps(build_obj(0), ensure_ascii=True)
+    if len(zero_text) > max_chars:
+        return None
+    lo, hi = 0, total
+    best = zero_text
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        cand = json.dumps(build_obj(mid), ensure_ascii=True)
+        if len(cand) <= max_chars:
+            best = cand
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best
+
+
+def _truncate_json_payload(safe_payload: Any, original_chars: int, max_chars: int) -> str:
+    if isinstance(safe_payload, dict):
+        if isinstance(safe_payload.get("results"), list):
+            items = safe_payload["results"]
+            trunc = _best_list_prefix(
+                lambda k: {
+                    **safe_payload,
+                    "results": items[:k],
+                    "truncated": True,
+                    "original_chars": original_chars,
+                    "total_items": len(items),
+                    "returned_items": k,
+                },
+                len(items),
+                max_chars,
+            )
+            if trunc is not None:
+                return trunc
+        data_val = safe_payload.get("data")
+        if isinstance(data_val, dict):
+            list_fields = [(k, v) for k, v in data_val.items() if isinstance(v, list) and v]
+            if list_fields:
+                target_key, items = max(list_fields, key=lambda kv: len(json.dumps(kv[1], ensure_ascii=True)))
+                trunc = _best_list_prefix(
+                    lambda k: {
+                        **safe_payload,
+                        "data": {**data_val, target_key: items[:k]},
+                        "truncated": True,
+                        "truncated_field": f"data.{target_key}",
+                        "original_chars": original_chars,
+                        "total_items": len(items),
+                        "returned_items": k,
+                    },
+                    len(items),
+                    max_chars,
+                )
+                if trunc is not None:
+                    return trunc
+
+    full_compact = json.dumps(safe_payload, ensure_ascii=True)
+    lo, hi = 0, len(full_compact)
+    best = json.dumps({"truncated": True, "original_chars": original_chars, "preview": ""}, ensure_ascii=True)
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        cand = json.dumps(
+            {"truncated": True, "original_chars": original_chars, "preview": full_compact[:mid]},
+            ensure_ascii=True,
+        )
+        if len(cand) <= max_chars:
+            best = cand
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best
+
+
+def _tool_result(
+    payload: Any,
+    *,
+    is_error: bool = False,
+    extra_secrets: tuple[str, ...] = (),
+    max_chars: int = MAX_RESPONSE_CHARS,
+) -> dict[str, Any]:
+    safe_payload = redact_data(payload, extra_secrets)
+    text = json.dumps(safe_payload, ensure_ascii=True, indent=2)
+    if len(text) > max_chars:
+        text = _truncate_json_payload(safe_payload, len(text), max_chars)
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
 

@@ -22,6 +22,9 @@ function Test-SynoApiInfo {
     if ($BaseUrl -match '[\x00-\x1f\x7f\s]') {
         throw "Invalid BaseUrl: must not contain control characters or whitespace."
     }
+    if ($BaseUrl -match '\\') {
+        throw "Invalid BaseUrl: must not contain backslashes."
+    }
     $trimmed = $BaseUrl.TrimEnd('/')
     $uri = $null
     if (-not [Uri]::TryCreate($trimmed, [UriKind]::Absolute, [ref]$uri)) {
@@ -29,6 +32,9 @@ function Test-SynoApiInfo {
     }
     if ($uri.Scheme -ne 'https') {
         throw "BaseUrl must use https scheme."
+    }
+    if ([string]::IsNullOrEmpty($uri.Host)) {
+        throw "BaseUrl must include a hostname."
     }
     if (-not [string]::IsNullOrEmpty($uri.UserInfo) -or -not [string]::IsNullOrEmpty($uri.Query) -or -not [string]::IsNullOrEmpty($uri.Fragment)) {
         throw "BaseUrl must not contain credentials, query strings, or fragments."
@@ -62,11 +68,27 @@ function Confirm-SynoSharePath {
     if ([string]::IsNullOrWhiteSpace($Path)) {
         throw 'Share path cannot be empty.'
     }
-    if ($Path -match '\.\.' -or $Path -match '[\r\n]') {
-        throw "Unsafe share path rejected: $Path"
+    if ($Path -match '[\x00-\x1f\x7f]') {
+        throw "Unsafe share path rejected (control character): $Path"
+    }
+    if ($Path -match '\\') {
+        throw "Unsafe share path rejected (backslash): $Path"
+    }
+    if ($Path -match '(?i)%2e|%2f|%5c') {
+        throw "Unsafe share path rejected (percent-encoded traversal or separator): $Path"
     }
     if (-not $Path.StartsWith('/')) {
         throw "DSM FileStation share path must start with '/': $Path"
+    }
+
+    $segments = @($Path.Substring(1).Split('/'))
+    foreach ($segment in $segments) {
+        if ([string]::IsNullOrWhiteSpace($segment)) {
+            throw "Unsafe share path rejected (empty segment): $Path"
+        }
+        if ($segment -eq '.' -or $segment -eq '..') {
+            throw "Unsafe share path rejected (traversal segment): $Path"
+        }
     }
     return $Path
 }
