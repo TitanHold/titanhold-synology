@@ -19,18 +19,34 @@ function Test-SynoApiInfo {
     Set-StrictMode -Version Latest
     $ErrorActionPreference = 'Stop'
 
-    $trimmed = $BaseUrl.Trim().TrimEnd('/')
+    if ($BaseUrl -match '[\x00-\x1f\x7f\s]') {
+        throw "Invalid BaseUrl: must not contain control characters or whitespace."
+    }
+    $trimmed = $BaseUrl.TrimEnd('/')
     $uri = $null
     if (-not [Uri]::TryCreate($trimmed, [UriKind]::Absolute, [ref]$uri)) {
         throw "Invalid BaseUrl: $BaseUrl"
     }
-    if ($uri.Scheme -ne 'https' -and $uri.Scheme -ne 'http') {
-        throw "BaseUrl must use https or http scheme."
+    if ($uri.Scheme -ne 'https') {
+        throw "BaseUrl must use https scheme."
+    }
+    if (-not [string]::IsNullOrEmpty($uri.UserInfo) -or -not [string]::IsNullOrEmpty($uri.Query) -or -not [string]::IsNullOrEmpty($uri.Fragment)) {
+        throw "BaseUrl must not contain credentials, query strings, or fragments."
+    }
+    if ($PSVersionTable.PSVersion.Major -lt 6) {
+        try {
+            $secProto = [Net.ServicePointManager]::SecurityProtocol
+            if ([int]$secProto -ne 0) {
+                [Net.ServicePointManager]::SecurityProtocol = $secProto -bor [Net.SecurityProtocolType]::Tls12
+            }
+        } catch {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        }
     }
 
     $escapedQuery = [Uri]::EscapeDataString($Query)
     $endpoint = "$trimmed/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=$escapedQuery"
-    return Invoke-RestMethod -Uri $endpoint -Method Get -TimeoutSec 30
+    return Invoke-RestMethod -Uri $endpoint -Method Get -TimeoutSec 25 -MaximumRedirection 0
 }
 
 function Confirm-SynoSharePath {

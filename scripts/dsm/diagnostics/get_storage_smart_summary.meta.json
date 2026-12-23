@@ -14,8 +14,9 @@
   "output_format": "text",
   "variables": [],
   "exit_codes": {
-    "0": "Report printed (unavailable sensors reported as UNKNOWN)",
-    "1": "Unexpected shell failure"
+    "0": "Healthy (RAID arrays clean and all inspected SMART checks returned 0)",
+    "1": "Degraded/failed (degraded mdstat or smartctl failure bits 2..7 set)",
+    "3": "UNKNOWN (mdstat unreadable, smartctl missing/permission-denied, or no drives found)"
   },
   "tags": ["storage", "raid", "smart", "diagnostics"],
   "last_reviewed": "2026-12-21"

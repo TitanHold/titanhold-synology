@@ -22,9 +22,10 @@
     }
   ],
   "exit_codes": {
-    "0": "Status checked",
-    "1": "Unexpected shell failure",
-    "2": "Invalid MAX_LINES value"
+    "0": "Healthy (package running and no backup failure indicators found)",
+    "1": "Degraded/failed (package stopped/broken or failure indicator found in logs)",
+    "2": "Invalid MAX_LINES value (< 1 or non-integer)",
+    "3": "UNKNOWN (synopkg missing or no readable Hyper Backup logs)"
   },
   "tags": ["backup", "hyper-backup", "dsm"],
   "last_reviewed": "2026-12-21"

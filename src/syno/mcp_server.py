@@ -16,10 +16,15 @@ from typing import Any, BinaryIO
 
 from . import __version__
 from .catalog import search_apis
-from .client import SynologyClient, SynologyError, redact_data
+from .client import SynologyClient, SynologyError, redact_data, redact_text
 from .config import SynologyConfig
 
 MAX_RESPONSE_CHARS = 32_000
+MAX_LINE_BYTES = 1 * 1024 * 1024  # 1 MiB
+_VALID_CATEGORIES = frozenset({"core", "system", "network", "security", "tasks", "storage", "backup", "containers", "apps"})
+_VALID_HTTP_METHODS = frozenset({"GET", "POST"})
+_SEARCH_ALLOWED_KEYS = frozenset({"query", "category", "official_only", "detail", "limit"})
+_EXECUTE_ALLOWED_KEYS = frozenset({"api", "method", "version", "cgi_path", "params", "http_method", "confirm_write"})
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -55,7 +60,7 @@ TOOLS: list[dict[str, Any]] = [
                 "version": {"type": "integer", "minimum": 1, "maximum": 20},
                 "cgi_path": {"type": "string", "description": "Optional CGI path (defaults to registry or entry.cgi)"},
                 "params": {"type": "object", "description": "Optional query/form parameters"},
-                "http_method": {"type": "string", "enum": ["GET", "POST"], "default": "GET"},
+                "http_method": {"type": "string", "enum": ["GET", "POST"], "default": "POST"},
                 "confirm_write": {"type": "boolean", "default": False},
             },
             "additionalProperties": False,
@@ -64,66 +69,179 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
-def _tool_result(payload: Any, *, is_error: bool = False) -> dict[str, Any]:
-    text = json.dumps(redact_data(payload), ensure_ascii=True, indent=2)
+def _tool_result(payload: Any, *, is_error: bool = False, extra_secrets: tuple[str, ...] = ()) -> dict[str, Any]:
+    text = json.dumps(redact_data(payload, extra_secrets), ensure_ascii=True, indent=2)
     if len(text) > MAX_RESPONSE_CHARS:
         text = text[:MAX_RESPONSE_CHARS] + "\n... [TRUNCATED]"
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
 
-def _handle_tool_call(name: str, arguments: dict[str, Any], config: SynologyConfig) -> dict[str, Any]:
+def _require_bool(arguments: dict[str, Any], key: str, default: bool = False) -> bool:
+    if key not in arguments:
+        return default
+    val = arguments[key]
+    if type(val) is not bool:
+        raise ValueError(f"Argument {key!r} must be a boolean")
+    return val
+
+
+def _require_int(arguments: dict[str, Any], key: str, *, minimum: int, maximum: int, default: int | None = None) -> int | None:
+    if key not in arguments:
+        return default
+    val = arguments[key]
+    if type(val) is not int:
+        raise ValueError(f"Argument {key!r} must be an integer")
+    if not (minimum <= val <= maximum):
+        raise ValueError(f"Argument {key!r} must be between {minimum} and {maximum}")
+    return val
+
+
+def _require_str(
+    arguments: dict[str, Any],
+    key: str,
+    *,
+    required: bool = False,
+    non_empty: bool = False,
+    default: str | None = None,
+) -> str | None:
+    if key not in arguments:
+        if required:
+            raise ValueError(f"Missing required argument {key!r}")
+        return default
+    val = arguments[key]
+    if type(val) is not str:
+        raise ValueError(f"Argument {key!r} must be a string")
+    if non_empty and not val.strip():
+        raise ValueError(f"Argument {key!r} must be a non-empty string")
+    return val
+
+
+def _handle_tool_call(
+    name: str,
+    arguments: dict[str, Any],
+    config: SynologyConfig,
+    *,
+    client: SynologyClient | None = None,
+) -> dict[str, Any]:
     if name == "syno_search":
+        extra = set(arguments.keys()) - _SEARCH_ALLOWED_KEYS
+        if extra:
+            return _tool_result({"error": f"Unexpected argument(s): {', '.join(sorted(extra))}"}, is_error=True)
+        try:
+            query = _require_str(arguments, "query", default="")
+            category = _require_str(arguments, "category", default=None)
+            if category is not None and category not in _VALID_CATEGORIES:
+                raise ValueError(f"Argument 'category' must be one of: {', '.join(sorted(_VALID_CATEGORIES))}")
+            official_only = _require_bool(arguments, "official_only", False)
+            detail = _require_bool(arguments, "detail", False)
+            limit = _require_int(arguments, "limit", minimum=1, maximum=50, default=15)
+            assert query is not None and limit is not None
+        except ValueError as exc:
+            return _tool_result({"error": str(exc)}, is_error=True)
+
         matches = search_apis(
-            str(arguments.get("query", "")),
-            category=arguments.get("category"),
-            official_only=bool(arguments.get("official_only", False)),
-            detail=bool(arguments.get("detail", False)),
-            limit=int(arguments.get("limit", 15)),
+            query,
+            category=category,
+            official_only=official_only,
+            detail=detail,
+            limit=limit,
         )
         return _tool_result({"count": len(matches), "results": matches})
 
     if name == "syno_execute":
-        api = str(arguments.get("api", ""))
-        method = str(arguments.get("method", ""))
-        confirm_write = bool(arguments.get("confirm_write", False))
-        http_method = str(arguments.get("http_method", "GET"))
-        version = arguments.get("version")
-        cgi_path = arguments.get("cgi_path")
-        params = arguments.get("params") if isinstance(arguments.get("params"), dict) else None
-
+        extra = set(arguments.keys()) - _EXECUTE_ALLOWED_KEYS
+        if extra:
+            return _tool_result({"error": f"Unexpected argument(s): {', '.join(sorted(extra))}"}, is_error=True)
         try:
-            with SynologyClient(config) as client:
-                data = client.call(
-                    api,
-                    method,
-                    version=int(version) if version is not None else None,
-                    cgi_path=str(cgi_path) if cgi_path else None,
-                    params=params,
-                    http_method=http_method,
-                    confirm_write=confirm_write,
-                )
-            return _tool_result({"api": api, "method": method, "data": data})
-        except (SynologyError, ValueError) as exc:
+            api = _require_str(arguments, "api", required=True, non_empty=True)
+            method = _require_str(arguments, "method", required=True, non_empty=True)
+            confirm_write = _require_bool(arguments, "confirm_write", False)
+            http_method = _require_str(arguments, "http_method", default=None)
+            if http_method is not None and http_method not in _VALID_HTTP_METHODS:
+                raise ValueError("Argument 'http_method' must be 'GET' or 'POST'")
+            version = _require_int(arguments, "version", minimum=1, maximum=20, default=None)
+            cgi_path = _require_str(arguments, "cgi_path", non_empty=True, default=None)
+            params: dict[str, Any] | None = None
+            if "params" in arguments:
+                raw_params = arguments["params"]
+                if type(raw_params) is not dict:
+                    raise ValueError("Argument 'params' must be an object")
+                if not all(type(k) is str for k in raw_params.keys()):
+                    raise ValueError("Argument 'params' keys must be strings")
+                params = raw_params
+            assert api is not None and method is not None
+        except ValueError as exc:
             return _tool_result({"error": str(exc)}, is_error=True)
+
+        owns_client = client is None
+        active_client: SynologyClient | None = client
+        try:
+            if active_client is None:
+                active_client = SynologyClient(config)
+            safe_api, safe_method, safe_cgi = active_client.assert_call_allowed(
+                api,
+                method,
+                cgi_path=cgi_path,
+                confirm_write=confirm_write,
+            )
+            if safe_api != "SYNO.API.Info" and not active_client.authenticated and config.has_credentials():
+                active_client.login()
+            data = active_client.call(
+                safe_api,
+                safe_method,
+                version=version,
+                cgi_path=safe_cgi,
+                params=params,
+                http_method=http_method,
+                confirm_write=confirm_write,
+            )
+            return _tool_result(
+                {"api": safe_api, "method": safe_method, "data": data},
+                extra_secrets=active_client._known_secrets(),
+            )
+        except (SynologyError, ValueError) as exc:
+            secrets = active_client._known_secrets() if active_client is not None else (
+                config.password,
+                config.otp_code,
+                config.device_id,
+            )
+            return _tool_result({"error": redact_text(str(exc), secrets)}, is_error=True, extra_secrets=secrets)
+        finally:
+            if owns_client and active_client is not None:
+                active_client.logout()
 
     return _tool_result({"error": f"Unknown tool: {name}"}, is_error=True)
 
 
-def handle_jsonrpc_message(msg: Any, config: SynologyConfig) -> dict[str, Any] | None:
+def handle_jsonrpc_message(
+    msg: Any,
+    config: SynologyConfig,
+    *,
+    client: SynologyClient | None = None,
+) -> dict[str, Any] | None:
     """Process a single JSON-RPC 2.0 request/notification dict and return a response or None."""
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
 
     req_id = msg.get("id")
     method = msg.get("method")
-    params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+    raw_params = msg.get("params")
 
     # Notifications have no id
     if "id" not in msg:
         return None
 
+    if type(method) is not str:
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32600, "message": "Invalid Request"}}
+    if raw_params is None:
+        params: dict[str, Any] = {}
+    elif isinstance(raw_params, dict):
+        params = raw_params
+    else:
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "params must be an object"}}
+
     if method == "initialize":
-        proto = params.get("protocolVersion") or "2024-11-05"
+        proto = params.get("protocolVersion") if type(params.get("protocolVersion")) is str else "2024-11-05"
         return {
             "jsonrpc": "2.0",
             "id": req_id,
@@ -138,41 +256,82 @@ def handle_jsonrpc_message(msg: Any, config: SynologyConfig) -> dict[str, Any] |
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
     if method == "tools/call":
-        name = str(params.get("name", ""))
+        name = params.get("name")
         args = params.get("arguments")
-        if not isinstance(args, dict):
+        if type(name) is not str or not name:
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "name must be a non-empty string"}}
+        if type(args) is not dict:
             return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "arguments must be an object"}}
-        return {"jsonrpc": "2.0", "id": req_id, "result": _handle_tool_call(name, args, config)}
+        return {"jsonrpc": "2.0", "id": req_id, "result": _handle_tool_call(name, args, config, client=client)}
 
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
 
 
+def _drain_line(stream: BinaryIO) -> None:
+    while True:
+        chunk = stream.readline(MAX_LINE_BYTES)
+        if not chunk or chunk.endswith(b"\n"):
+            return
+
+
 def serve_stdio(config: SynologyConfig, *, stdin: BinaryIO | None = None, stdout: BinaryIO | None = None) -> int:
-    """Line-delimited JSON-RPC 2.0 loop resilient to UTF-8 BOM and Windows cp1252."""
+    """Line-delimited JSON-RPC 2.0 loop resilient to UTF-8 BOM, oversized lines, and Windows cp1252."""
     in_stream = stdin if stdin is not None else sys.stdin.buffer
     out_stream = stdout if stdout is not None else sys.stdout.buffer
 
+    client = SynologyClient(config)
     first = True
-    for raw_line in in_stream:
-        if first:
-            first = False
-            if raw_line.startswith(b"\xef\xbb\xbf"):
-                raw_line = raw_line[3:]
-        line = raw_line.strip()
-        if not line:
-            continue
-        try:
-            msg = json.loads(line.decode("utf-8", errors="replace"))
-        except json.JSONDecodeError:
-            resp: dict[str, Any] | None = {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": -32700, "message": "Parse error"},
-            }
-        else:
-            resp = handle_jsonrpc_message(msg, config)
-        if resp is not None:
-            encoded = (json.dumps(resp, ensure_ascii=True) + "\n").encode("ascii")
-            out_stream.write(encoded)
-            out_stream.flush()
+    try:
+        while True:
+            raw_line = in_stream.readline(MAX_LINE_BYTES + 1)
+            if not raw_line:
+                break
+            if first:
+                first = False
+                if raw_line.startswith(b"\xef\xbb\xbf"):
+                    raw_line = raw_line[3:]
+            if len(raw_line) > MAX_LINE_BYTES and not raw_line.endswith(b"\n"):
+                _drain_line(in_stream)
+                resp: dict[str, Any] | None = {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32600, "message": f"Request line exceeds {MAX_LINE_BYTES} bytes limit"},
+                }
+            elif len(raw_line) > MAX_LINE_BYTES:
+                resp = {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32600, "message": f"Request line exceeds {MAX_LINE_BYTES} bytes limit"},
+                }
+            else:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line.decode("utf-8", errors="replace"))
+                except json.JSONDecodeError:
+                    resp = {
+                        "jsonrpc": "2.0",
+                        "id": None,
+                        "error": {"code": -32700, "message": "Parse error"},
+                    }
+                else:
+                    try:
+                        resp = handle_jsonrpc_message(msg, config, client=client)
+                    except Exception as exc:  # noqa: BLE001
+                        req_id = msg.get("id") if isinstance(msg, dict) and "id" in msg else None
+                        resp = {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {
+                                "code": -32603,
+                                "message": redact_text(f"Internal error: {exc}", client._known_secrets()),
+                            },
+                        }
+            if resp is not None:
+                encoded = (json.dumps(resp, ensure_ascii=True) + "\n").encode("ascii")
+                out_stream.write(encoded)
+                out_stream.flush()
+    finally:
+        client.logout()
     return 0

@@ -5,25 +5,44 @@ set -eu
 
 SYNO_URL="${SYNO_URL:?Set SYNO_URL (e.g. https://nas.local:5001)}"
 case "$SYNO_URL" in
-  https://*|http://*) ;;
+  *[![:print:]]*|*[[:space:]]*)
+    printf '%s\n' "ERROR: SYNO_URL must not contain control characters or whitespace" >&2
+    exit 2
+    ;;
+  https://*) ;;
   *)
-    printf '%s\n' "ERROR: SYNO_URL must start with https:// or http://" >&2
+    printf '%s\n' "ERROR: SYNO_URL must start with https://" >&2
     exit 2
     ;;
 esac
 SYNO_URL="${SYNO_URL%/}"
-
-curl_tls_args=""
-if [ -n "${SYNO_CA_BUNDLE:-}" ]; then
-  curl_tls_args="--cacert"
+case "$SYNO_URL" in
+  *\?*|*\#*|*\\*)
+    printf '%s\n' "ERROR: SYNO_URL must not contain query strings, fragments, or backslashes" >&2
+    exit 2
+    ;;
+esac
+syno_authority="${SYNO_URL#https://}"
+syno_authority="${syno_authority%%/*}"
+if [ -z "$syno_authority" ]; then
+  printf '%s\n' "ERROR: SYNO_URL must include a hostname" >&2
+  exit 2
 fi
+case "$syno_authority" in
+  *@*)
+    printf '%s\n' "ERROR: SYNO_URL must not contain embedded credentials" >&2
+    exit 2
+    ;;
+esac
 
 # 1. Unauthenticated API discovery (SYNO.API.Info)
-if [ -n "$curl_tls_args" ]; then
-  curl -sS --fail-with-body "$curl_tls_args" "$SYNO_CA_BUNDLE" \
+if [ -n "${SYNO_CA_BUNDLE:-}" ]; then
+  curl -fsS --proto '=https' --proto-redir '=https' --max-redirs 0 \
+    --connect-timeout 10 --max-time 25 --cacert "$SYNO_CA_BUNDLE" \
     "${SYNO_URL}/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth,SYNO.DSM.Info"
 else
-  curl -sS --fail-with-body \
+  curl -fsS --proto '=https' --proto-redir '=https' --max-redirs 0 \
+    --connect-timeout 10 --max-time 25 \
     "${SYNO_URL}/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth,SYNO.DSM.Info"
 fi
 printf '\n'
