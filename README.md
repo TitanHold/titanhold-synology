@@ -1,5 +1,8 @@
 # titanhold-synology
 
+> [!WARNING]
+> **Status: Alpha — Active Development, Not Ready for Public Use.** `titanhold-synology` is in an early Alpha stage and under active development; APIs, scripts, schemas, and interfaces may change without notice and it is not yet ready for production or public use. Beta builds are planned for Q1 2027.
+
 Dual-use standalone toolkit **and** Antigravity plugin for **Synology NAS (DSM 7.x)**: zero-dependency Python WebAPI client, compact 2-tool MCP server (`syno_search` + `syno_execute`), BusyBox `ash` Task Scheduler scripts, declarative blueprints, knowledge base, and real-TLS loopback mock testing.
 
 Part of the TitanHold.ca infrastructure toolkit family.
@@ -35,7 +38,6 @@ titanhold-synology/
 │   └── syno*.py               # Thin CLI entrypoints (incl. unified syno.py & syno_mcp_server.py)
 ├── tools/                     # build_catalog.py & validate_repo.py
 ├── tests/                     # Offline stdlib unittest suite (unit, real-TLS E2E, repo structure)
-├── audits/                    # Structured audit archive standard
 └── .github/workflows/ci.yml   # Ubuntu + Windows PS 5.1 CI (SHA-pinned, SHA-256 compatible)
 ```
 
