@@ -15,8 +15,8 @@ import sys
 from typing import Any, BinaryIO, Callable
 
 from . import __version__
-from .catalog import search_apis
-from .client import SynologyClient, SynologyError, redact_data, redact_text
+from .catalog import is_read_only_call, search_apis
+from .client import SynologyApiError, SynologyClient, SynologyError, redact_data, redact_text
 from .config import SynologyConfig
 
 MAX_RESPONSE_CHARS = 32_000
@@ -60,7 +60,12 @@ TOOLS: list[dict[str, Any]] = [
                 "version": {"type": "integer", "minimum": 1, "maximum": 20},
                 "cgi_path": {"type": "string", "description": "Optional CGI path (defaults to registry or entry.cgi)"},
                 "params": {"type": "object", "description": "Optional query/form parameters"},
-                "http_method": {"type": "string", "enum": ["GET", "POST"], "default": "POST"},
+                "http_method": {
+                    "type": "string",
+                    "enum": ["GET", "POST"],
+                    "default": "POST",
+                    "description": "HTTP verb (POST required for authenticated calls; GET allowed only for unauthenticated SYNO.API.Info).",
+                },
                 "confirm_write": {"type": "boolean", "default": False},
             },
             "additionalProperties": False,
@@ -264,17 +269,39 @@ def _handle_tool_call(
                 cgi_path=cgi_path,
                 confirm_write=confirm_write,
             )
+            if http_method == "GET" and safe_api != "SYNO.API.Info":
+                raise ValueError("http_method='GET' is permitted only for unauthenticated SYNO.API.Info calls; use 'POST'.")
             if safe_api != "SYNO.API.Info" and not active_client.authenticated and config.has_credentials():
                 active_client.login()
-            data = active_client.call(
-                safe_api,
-                safe_method,
-                version=version,
-                cgi_path=safe_cgi,
-                params=params,
-                http_method=http_method,
-                confirm_write=confirm_write,
-            )
+            try:
+                data = active_client.call(
+                    safe_api,
+                    safe_method,
+                    version=version,
+                    cgi_path=safe_cgi,
+                    params=params,
+                    http_method=http_method,
+                    confirm_write=confirm_write,
+                )
+            except SynologyApiError as exc:
+                if (
+                    exc.code in (106, 107, 119)
+                    and safe_api != "SYNO.API.Info"
+                    and config.has_credentials()
+                    and is_read_only_call(safe_api, safe_method)
+                ):
+                    active_client.login()
+                    data = active_client.call(
+                        safe_api,
+                        safe_method,
+                        version=version,
+                        cgi_path=safe_cgi,
+                        params=params,
+                        http_method=http_method,
+                        confirm_write=confirm_write,
+                    )
+                else:
+                    raise
             return _tool_result(
                 {"api": safe_api, "method": safe_method, "data": data},
                 extra_secrets=active_client._known_secrets(),

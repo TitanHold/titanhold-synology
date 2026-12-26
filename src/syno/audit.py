@@ -198,14 +198,14 @@ def run_audit(client: SynologyClient) -> dict[str, Any]:
                     unknown_snaps += 1
                 elif s.get("locked") is True:
                     locked += 1
-            if unknown_snaps > 0 and locked == 0:
+            if unknown_snaps > 0:
                 checks.append(
                     AuditCheck(
                         "backup-snapshots",
                         "backup",
                         "Btrfs snapshots configured",
                         "UNKNOWN",
-                        f"{len(snap_list)} snapshot entry(ies) returned, {unknown_snaps} missing valid lock status.",
+                        f"{len(snap_list)} snapshot entry(ies) returned ({locked} immutable/locked, {unknown_snaps} missing valid lock status).",
                     )
                 )
             else:

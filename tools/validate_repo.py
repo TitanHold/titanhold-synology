@@ -249,7 +249,11 @@ def validate(root: Path = ROOT) -> list[str]:
     # 2. Script metadata schemas, script_path existence, stem equality, default types & duplicate IDs
     script_schema_path = root_resolved / "schemas" / "script-meta.schema.json"
     if script_schema_path.is_file():
-        script_schema = json.loads(script_schema_path.read_text(encoding="utf-8"))
+        try:
+            script_schema = json.loads(script_schema_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f"schemas/script-meta.schema.json: invalid JSON ({exc})")
+            script_schema = None
         seen_script_ids: set[str] = set()
         dsm_dir = root_resolved / "scripts" / "dsm"
         tpl_dir = root_resolved / "scripts" / "_templates"
@@ -259,8 +263,13 @@ def validate(root: Path = ROOT) -> list[str]:
         )
         for mp in meta_files:
             rel = mp.relative_to(root_resolved).as_posix()
-            data = json.loads(mp.read_text(encoding="utf-8"))
-            _check_json_against_schema(data, script_schema, rel, errors)
+            try:
+                data = json.loads(mp.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                errors.append(f"{rel}: invalid JSON ({exc})")
+                continue
+            if script_schema is not None:
+                _check_json_against_schema(data, script_schema, rel, errors)
             _check_variable_defaults(data, rel, errors)
             sid = data.get("id")
             if sid in seen_script_ids:
@@ -296,12 +305,21 @@ def validate(root: Path = ROOT) -> list[str]:
     bp_schema_path = root_resolved / "schemas" / "blueprint.schema.json"
     bp_dir = root_resolved / "blueprints"
     if bp_schema_path.is_file() and bp_dir.is_dir():
-        bp_schema = json.loads(bp_schema_path.read_text(encoding="utf-8"))
+        try:
+            bp_schema = json.loads(bp_schema_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f"schemas/blueprint.schema.json: invalid JSON ({exc})")
+            bp_schema = None
         seen_bp_ids: set[str] = set()
         for bp in sorted(bp_dir.rglob("*.json")):
             rel = bp.relative_to(root_resolved).as_posix()
-            data = json.loads(bp.read_text(encoding="utf-8"))
-            _check_json_against_schema(data, bp_schema, rel, errors)
+            try:
+                data = json.loads(bp.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                errors.append(f"{rel}: invalid JSON ({exc})")
+                continue
+            if bp_schema is not None:
+                _check_json_against_schema(data, bp_schema, rel, errors)
             bid = data.get("id")
             if bid in seen_bp_ids:
                 errors.append(f"{rel}: duplicate blueprint id '{bid}'")
@@ -311,19 +329,27 @@ def validate(root: Path = ROOT) -> list[str]:
     # 4. plugin.json & .agents/skills.json & skills/*/SKILL.md
     plugin_path = root_resolved / "plugin.json"
     if plugin_path.is_file():
-        plugin = json.loads(plugin_path.read_text(encoding="utf-8"))
-        extra_plugin = set(plugin.keys()) - ALLOWED_PLUGIN_FIELDS
-        if extra_plugin:
-            errors.append(f"plugin.json: disallowed top-level fields {sorted(extra_plugin)}")
-        if plugin.get("logo") and not (root_resolved / plugin["logo"]).is_file():
-            errors.append(f"plugin.json: missing logo asset {plugin['logo']}")
+        try:
+            plugin = json.loads(plugin_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f"plugin.json: invalid JSON ({exc})")
+        else:
+            extra_plugin = set(plugin.keys()) - ALLOWED_PLUGIN_FIELDS
+            if extra_plugin:
+                errors.append(f"plugin.json: disallowed top-level fields {sorted(extra_plugin)}")
+            if plugin.get("logo") and not (root_resolved / plugin["logo"]).is_file():
+                errors.append(f"plugin.json: missing logo asset {plugin['logo']}")
 
     skills_cfg_path = root_resolved / ".agents" / "skills.json"
     if skills_cfg_path.is_file():
-        skills_cfg = json.loads(skills_cfg_path.read_text(encoding="utf-8"))
-        for entry in skills_cfg.get("entries", []):
-            if not (root_resolved / entry["path"]).is_dir():
-                errors.append(f".agents/skills.json: missing directory {entry['path']}")
+        try:
+            skills_cfg = json.loads(skills_cfg_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f".agents/skills.json: invalid JSON ({exc})")
+        else:
+            for entry in skills_cfg.get("entries", []):
+                if not (root_resolved / entry["path"]).is_dir():
+                    errors.append(f".agents/skills.json: missing directory {entry['path']}")
 
     skills_dir = root_resolved / "skills"
     if skills_dir.is_dir():

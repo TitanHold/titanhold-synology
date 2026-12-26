@@ -41,7 +41,7 @@
 | `SYNO.Core.Share` | `storage` | `no` | `1-1` | `list`, `get` | `create`, `set`, `delete` |
 | `SYNO.Core.System` | `system` | `no` | `1-3` | `info`, `get` | `reboot`, `shutdown` |
 | `SYNO.Core.System.Utilization` | `system` | `no` | `1-1` | `get` | — |
-| `SYNO.Core.TaskScheduler` | `tasks` | `no` | `1-4` | `list`, `get`, `get_output` | `create`, `set`, `delete`, `run`, `enable`, `disable` |
+| `SYNO.Core.TaskScheduler` | `tasks` | `no` | `1-4` | `list`, `get` | `create`, `set`, `delete`, `run`, `enable`, `disable` |
 | `SYNO.Core.User` | `security` | `no` | `1-1` | `list`, `get` | `create`, `set`, `delete` |
 | `SYNO.DSM.Info` | `system` | `no` | `1-2` | `getinfo` | — |
 | `SYNO.DisasterRecovery.Snapshot` | `backup` | `no` | `1-1` | `list`, `get` | `create`, `delete`, `lock` |

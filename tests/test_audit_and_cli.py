@@ -153,3 +153,34 @@ class TestAuditAndCli(unittest.TestCase):
         text = out.getvalue()
         self.assertIn("storage: 1 pool(s), 1 volume(s), 2 disk(s)", text)
         self.assertIn("shares: 1 item(s)", text)
+
+    def test_cli_inventory_table_reports_dsm_info_unavailable(self) -> None:
+        from syno.client import SynologyError
+
+        class _FailDsmInfoClient:
+            def __init__(self, cfg):
+                self.cfg = cfg
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return None
+
+            def _known_secrets(self):
+                return ()
+
+            def call(self, api, method, version=None):
+                if api == "SYNO.DSM.Info":
+                    raise SynologyError("permission denied")
+                return {}
+
+        out = io.StringIO()
+        with (
+            patch("syno.cli.SynologyClient", _FailDsmInfoClient),
+            patch.dict(os.environ, {}, clear=True),
+            contextlib.redirect_stdout(out),
+        ):
+            rc = cli_main(["inventory", "--no-env-file", "--url", "https://127.0.0.1:5001", "--format", "table"])
+        self.assertEqual(rc, 0)
+        self.assertIn("dsm_info: UNKNOWN (permission denied)", out.getvalue())

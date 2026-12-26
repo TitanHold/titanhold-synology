@@ -713,3 +713,91 @@ class TestP1LifecycleAndMonitoringRegressions(unittest.TestCase):
             self.assertEqual(login_count, 1)
             self.assertEqual(logout_count, 1)
             self.assertEqual(len(state.sessions), 0)
+
+    def test_wave4_synology_regressions(self) -> None:
+        from syno.catalog import is_read_only_call
+
+        # NEON-T5-08: TaskScheduler.get_output excluded from default read-only allowlist
+        self.assertFalse(is_read_only_call("SYNO.Core.TaskScheduler", "get_output"))
+        self.assertTrue(is_read_only_call("SYNO.Core.TaskScheduler", "list"))
+
+        # CARB-T5-09: authenticated GET refused on both client and MCP
+        cfg = SynologyConfig(url="https://127.0.0.1:5001", username="admin", password="pw")
+        c = SynologyClient(cfg)
+        c._sid = "active-sid"
+        with self.assertRaises(ValueError):
+            c.call("SYNO.DSM.Info", "getinfo", version=2, http_method="GET")
+        mcp_get = handle_jsonrpc_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "tools/call",
+                "params": {
+                    "name": "syno_execute",
+                    "arguments": {"api": "SYNO.DSM.Info", "method": "getinfo", "http_method": "GET"},
+                },
+            },
+            cfg,
+            client=c,
+        )
+        assert mcp_get is not None and mcp_get["result"]["isError"]
+        self.assertIn("GET", mcp_get["result"]["content"][0]["text"])
+
+        # HELI-T5-13 / NEON-T5-14: error codes 106/107/119 clear _sid/_syno_token and MCP retries read-only once
+        for code in (106, 107, 119):
+            c._sid = f"stale-{code}"
+            c._syno_token = f"tok-{code}"
+            with patch.object(c, "_raw_request", return_value={"success": False, "error": {"code": code}}):
+                with self.assertRaises(SynologyApiError) as exc_ctx:
+                    c.call("SYNO.DSM.Info", "getinfo", version=2)
+            self.assertEqual(exc_ctx.exception.code, code)
+            self.assertFalse(c.authenticated)
+            self.assertEqual(c._syno_token, "")
+
+        # MCP read-only auto-relogin once on 119
+        c._sid = "expired-sid"
+        calls_seen = {"login": 0, "info": 0}
+
+        def _fake_login():
+            calls_seen["login"] += 1
+            c._sid = "fresh-sid"
+            return {"authenticated": True}
+
+        def _fake_raw(cgi_path, params, **kwargs):
+            calls_seen["info"] += 1
+            if params.get("_sid") == "expired-sid":
+                return {"success": False, "error": {"code": 119}}
+            return {"success": True, "data": {"model": "DS923+"}}
+
+        with patch.object(c, "login", side_effect=_fake_login), patch.object(c, "_raw_request", side_effect=_fake_raw):
+            reauth_resp = handle_jsonrpc_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 100,
+                    "method": "tools/call",
+                    "params": {"name": "syno_execute", "arguments": {"api": "SYNO.DSM.Info", "method": "getinfo", "version": 2}},
+                },
+                cfg,
+                client=c,
+            )
+        assert reauth_resp is not None and not reauth_resp["result"]["isError"]
+        self.assertEqual(calls_seen["login"], 1)
+        self.assertEqual(calls_seen["info"], 2)
+
+        # HELI-T5-12: backup-snapshots with mixed locked + unknown entry MUST report UNKNOWN
+        stub = _StubAuditClient(
+            {
+                ("SYNO.DSM.Info", "getinfo"): {"version_string": "DSM 7.2", "temperature": 40},
+                ("SYNO.Core.Security.AutoBlock", "get"): {"enable": True},
+                ("SYNO.Core.Security.Firewall", "get"): {"enable": True},
+                ("SYNO.Storage.CGI.Storage", "load_info"): {"storagePools": [{"id": "p1", "status": "normal"}]},
+                ("SYNO.Storage.CGI.Smart", "get_health"): {"disks": [{"id": "d1", "status": "normal"}]},
+                ("SYNO.Backup.Task", "list"): {"task_list": [{"name": "t1", "last_bkp_result": "done"}]},
+                ("SYNO.DisasterRecovery.Snapshot", "list"): {"snapshots": [{"locked": True}, {"locked": "bad"}]},
+            }
+        )
+        rep = run_audit(stub)  # type: ignore[arg-type]
+        by_id = {chk["id"]: chk for chk in rep["checks"]}
+        self.assertEqual(by_id["backup-snapshots"]["status"], "UNKNOWN")
+        self.assertIn("1 immutable/locked", by_id["backup-snapshots"]["detail"])
+        self.assertIn("1 missing valid lock status", by_id["backup-snapshots"]["detail"])
