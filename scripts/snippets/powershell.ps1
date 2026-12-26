@@ -74,8 +74,20 @@ function Confirm-SynoSharePath {
     if ($Path -match '\\') {
         throw "Unsafe share path rejected (backslash): $Path"
     }
-    if ($Path -match '(?i)%2e|%2f|%5c') {
-        throw "Unsafe share path rejected (percent-encoded traversal or separator): $Path"
+    $cur = $Path
+    for ($round = 0; $round -lt 8; $round++) {
+        if ($cur -match '(?i)%(25|2e|2f|5c|7f|[01][0-9a-f])') {
+            throw "Unsafe share path rejected (forbidden percent-encoded sequence): $Path"
+        }
+        if ($cur -match '[\x00-\x1f\x7f]' -or $cur -match '\\') {
+            throw "Unsafe share path rejected (disallowed character): $Path"
+        }
+        $nxt = [Uri]::UnescapeDataString($cur)
+        if ($nxt -eq $cur) { break }
+        $cur = $nxt
+        if ($round -eq 7) {
+            throw "Unsafe share path rejected (exceeded maximum URL-decoding depth): $Path"
+        }
     }
     if (-not $Path.StartsWith('/')) {
         throw "DSM FileStation share path must start with '/': $Path"
@@ -86,7 +98,8 @@ function Confirm-SynoSharePath {
         if ([string]::IsNullOrWhiteSpace($segment)) {
             throw "Unsafe share path rejected (empty segment): $Path"
         }
-        if ($segment -eq '.' -or $segment -eq '..') {
+        $decoded = [Uri]::UnescapeDataString($segment)
+        if ([string]::IsNullOrWhiteSpace($decoded) -or $decoded -eq '.' -or $decoded -eq '..' -or $decoded -match '[/\\]') {
             throw "Unsafe share path rejected (traversal segment): $Path"
         }
     }

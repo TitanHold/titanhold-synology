@@ -43,11 +43,11 @@ if [ -n "${SYNO_CA_BUNDLE:-}" ]; then
       exit 2
       ;;
   esac
-  curl -fsS --proto '=https' --proto-redir '=https' --max-redirs 0 \
+  curl -g -fsS --proto '=https' --proto-redir '=https' --max-redirs 0 \
     --connect-timeout 10 --max-time 25 --cacert "$SYNO_CA_BUNDLE" \
     "${SYNO_URL}/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth,SYNO.DSM.Info"
 else
-  curl -fsS --proto '=https' --proto-redir '=https' --max-redirs 0 \
+  curl -g -fsS --proto '=https' --proto-redir '=https' --max-redirs 0 \
     --connect-timeout 10 --max-time 25 \
     "${SYNO_URL}/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth,SYNO.DSM.Info"
 fi

@@ -145,7 +145,14 @@ class TestRepoStructure(unittest.TestCase):
     def test_snippets_hardening_checks(self) -> None:
         ps_src = (ROOT / "scripts" / "snippets" / "powershell.ps1").read_text(encoding="utf-8")
         self.assertTrue(ps_src.isascii(), msg="powershell.ps1 must be 100% ASCII-only")
-        for token in ("function Test-SynoApiInfo", "function Confirm-SynoSharePath", "%2e|%2f|%5c", "MaximumRedirection 0", "Split('/')"):
+        for token in (
+            "function Test-SynoApiInfo",
+            "function Confirm-SynoSharePath",
+            "%(25|2e|2f|5c|7f|[01][0-9a-f])",
+            "[Uri]::UnescapeDataString",
+            "MaximumRedirection 0",
+            "Split('/')",
+        ):
             self.assertIn(token, ps_src)
 
         sh_bin = shutil.which("sh")

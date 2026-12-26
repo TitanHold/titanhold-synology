@@ -178,7 +178,12 @@ def cmd_inventory(argv: list[str] | None = None) -> int:
             _emit_json(inventory, extra_secrets=secrets)
         else:
             info = inventory.get("dsm_info", {})
-            print(f"Model: {info.get('model', 'UNKNOWN')} | DSM: {info.get('version_string', 'UNKNOWN')}")
+            if isinstance(info, dict) and "_unavailable" in info:
+                print(f"dsm_info: UNKNOWN ({info['_unavailable']})")
+            elif isinstance(info, dict):
+                print(f"Model: {info.get('model', 'UNKNOWN')} | DSM: {info.get('version_string', 'UNKNOWN')}")
+            else:
+                print("dsm_info: UNKNOWN")
             storage_val = inventory.get("storage", {})
             if isinstance(storage_val, dict) and "_unavailable" in storage_val:
                 print(f"storage: UNKNOWN ({storage_val['_unavailable']})")

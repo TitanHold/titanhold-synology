@@ -93,6 +93,7 @@ DSM_ERROR_HINTS: dict[int, str] = {
 }
 
 _TRANSIENT_HTTP = frozenset({429, 502, 503, 504})
+_SESSION_INVALID_CODES = frozenset({106, 107, 119})
 
 
 class _NoRedirectHandler(HTTPRedirectHandler):
@@ -505,11 +506,15 @@ class SynologyClient:
         if use_auth:
             req_params["_sid"] = self._sid
 
-        # Default authenticated calls to POST form bodies so _sid stays out of URL query strings.
+        # Default authenticated calls to POST form bodies and refuse GET so _sid stays out of URL query strings.
         if http_method is None:
             resolved_verb = "POST" if use_auth else "GET"
         else:
             resolved_verb = http_method.upper()
+            if use_auth and resolved_verb == "GET":
+                raise ValueError(
+                    "Refusing HTTP GET for authenticated DSM call so _sid is never sent in URL query strings; use POST."
+                )
 
         payload = self._raw_request(
             resolved_cgi,
@@ -519,6 +524,9 @@ class SynologyClient:
         )
         if not payload.get("success"):
             code = _extract_error_code(payload)
+            if use_auth and code in _SESSION_INVALID_CODES:
+                self._sid = ""
+                self._syno_token = ""
             hint = DSM_ERROR_HINTS.get(code, "DSM API error")
             raise SynologyApiError(
                 f"{safe_api}.{safe_method} failed (code {code}): {hint}",

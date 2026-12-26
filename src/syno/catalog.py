@@ -183,13 +183,13 @@ API_REGISTRY: tuple[SynoApiEntry, ...] = (
         max_version=4,
         category="tasks",
         official=False,
-        read_methods=("list", "get", "get_output"),
+        read_methods=("list", "get"),
         write_methods=("create", "set", "delete", "run", "enable", "disable"),
         summary="Inspect DSM Task Scheduler jobs and outputs, or run/manage tasks.",
         dsm_notes=(
             "SECURITY NOTE: get_output returns task script stdout/stderr and may expose secrets, "
-            "tokens, or sensitive paths into logs or LLM context. Avoid calling get_output on "
-            "credential-handling or untrusted tasks."
+            "tokens, or sensitive paths into logs or LLM context. It is intentionally excluded from "
+            "the default read-only allowlist and requires explicit write-unlock opt-in."
         ),
     ),
     SynoApiEntry(
